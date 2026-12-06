@@ -1,1 +1,227 @@
-# NetOps-Self-Service-Platform
+# NetOps Self-Service Platform
+
+> Self-service network changes — **safe, fast, auditable and reversible** — powered by an API-first Python backend, Temporal workflows and Terraform.
+
+![Status](https://img.shields.io/badge/status-work%20in%20progress-orange)
+![Python](https://img.shields.io/badge/python-3.12-blue)
+
+> 🚧 **Work in progress.** This README grows with the code: every section marked *(planned)* describes a part that is not built yet.
+
+---
+
+## Table of contents
+
+- [The problem](#the-problem)
+- [The solution](#the-solution)
+- [How a change flows through the platform](#how-a-change-flows-through-the-platform)
+- [Architecture](#architecture)
+- [Tech stack](#tech-stack)
+- [Graphical interfaces](#graphical-interfaces)
+- [Deployment](#deployment)
+- [Repository layout](#repository-layout)
+- [Getting started](#getting-started)
+- [Security principles](#security-principles)
+
+---
+
+## The problem
+
+In many organizations, a simple network change — opening a firewall port, adding a DNS record, registering a backend behind a load balancer — goes through a ticket, waits in a queue, is applied by hand by a network engineer, and is rarely verified or easy to roll back. This is slow, error-prone and hard to audit.
+
+## The solution
+
+A platform where employees request network changes **through a self-service web portal or the API**, and where every request follows the same automated, guarded lifecycle:
+
+- **Validated** against business rules (forbidden CIDRs, sensitive ports, `0.0.0.0/0`, conflicts) before anything touches the network.
+- **Planned** with Terraform, so reviewers see the exact diff.
+- **Approved** by a human with the right role.
+- **Applied**, then **verified** (connectivity test, DNS resolution).
+- **Rolled back automatically** if verification fails.
+- **Traced** end to end: who asked, who approved, what changed, when.
+
+Supported change types:
+
+| Change type | AWS target | GCP target (planned) |
+| --- | --- | --- |
+| Firewall rule | Security Group rule | VPC firewall rule |
+| DNS record | Route 53 | Cloud DNS |
+| Load balancer backend | ALB target group | Backend service |
+
+[NetBox](https://netbox.dev/) is used as the **source of truth** for IPAM and DNS data.
+
+---
+
+## How a change flows through the platform
+
+```mermaid
+flowchart LR
+    A[Request via API] --> B{Domain validation}
+    B -- rejected --> R[Notify requester]
+    B -- valid --> C[terraform plan]
+    C --> D{Human approval}
+    D -- rejected / expired --> R
+    D -- approved --> E[terraform apply]
+    E --> F{Post-change verification}
+    F -- OK --> G[Notify: done]
+    F -- KO --> H[Automatic rollback]
+    H --> R
+```
+
+The whole lifecycle is a **durable [Temporal](https://temporal.io/) workflow**: it survives worker crashes and restarts, waits days for an approval if needed, retries transient failures, and runs compensation steps (Saga pattern) on failure.
+
+---
+
+## Architecture
+
+The code follows **Domain-Driven Design** with a **hexagonal (ports & adapters)** architecture:
+
+```mermaid
+flowchart TB
+    subgraph Driving["Driving adapters"]
+        API[FastAPI REST API]
+        UI[Self-service portal<br/>Jinja2 + HTMX]
+        WF[Temporal workflows & activities]
+    end
+    subgraph Core["Core (no external dependencies)"]
+        APP[Application layer<br/>use cases + ports]
+        DOM[Domain layer<br/>ChangeRequest, FirewallRule, DnsRecord, LbBackend]
+    end
+    subgraph Driven["Driven adapters (infrastructure)"]
+        DB[(PostgreSQL)]
+        TF[Terraform runner]
+        NB[NetBox]
+        CLOUD[AWS / GCP]
+    end
+    API --> APP
+    UI --> APP
+    WF --> APP
+    APP --> DOM
+    APP -.port.-> DB
+    APP -.port.-> TF
+    APP -.port.-> NB
+    TF --> CLOUD
+```
+
+- **Domain**: entities, value objects (`Cidr`, `Port`, `Protocol`…) and business rules. Pure Python, fully unit-tested.
+- **Application**: use cases and *ports* (interfaces) the domain needs.
+- **Infrastructure**: *adapters* implementing those ports (database, Terraform, NetBox, cloud SDKs).
+- **API / Portal / Workflows**: entry points that drive the same use cases — the web portal is just another adapter.
+
+Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/) *(planned)*.
+
+---
+
+## Tech stack
+
+| Area | Tools |
+| --- | --- |
+| Backend | Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, PostgreSQL |
+| Orchestration | Temporal (`temporalio` Python SDK) |
+| Infrastructure as Code | Terraform (AWS + GCP modules), tflint, checkov |
+| Source of truth | NetBox (IPAM / DNS) |
+| Quality | pytest, pytest-asyncio, coverage, ruff, mypy (strict), pre-commit |
+| Packaging & runtime | uv, Docker (multi-stage, non-root), docker-compose, kind, Helm |
+| Delivery | GitHub Actions, ArgoCD (GitOps), Trivy |
+| Observability | Prometheus, Grafana, structured JSON logs (structlog) |
+| Cloud | AWS (VPC, Security Groups, ALB, Route 53, IAM, CloudWatch, EKS), GCP; LocalStack for local development |
+
+---
+
+## Graphical interfaces
+
+Once the stack is running, the platform can be explored through several web UIs:
+
+| UI | Purpose | Local URL *(planned)* |
+| --- | --- | --- |
+| **Self-service portal** | Web UI for employees: submit a change, track its status live, and — for approvers — review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | `http://localhost:8000/` |
+| **Swagger UI / ReDoc** | Browse and call the API interactively (submit, approve, track changes) | `http://localhost:8000/docs` |
+| **Temporal UI** | Watch each change workflow live: steps, retries, signals, history | `http://localhost:8080` |
+| **Grafana** | Dashboards: requests, success/failure rate, workflow duration | `http://localhost:3000` |
+| **ArgoCD** | GitOps view of what is deployed in the cluster | via `kubectl port-forward` |
+| **NetBox** | Source of truth for IP prefixes and DNS records | `http://localhost:8001` |
+
+---
+
+## Deployment
+
+| Target | Description | Cost |
+| --- | --- | --- |
+| **Local — docker-compose** | API, worker, PostgreSQL, Temporal, NetBox, LocalStack | Free |
+| **Local — kind + Helm + ArgoCD** | Same platform on a local Kubernetes cluster, deployed the GitOps way | Free |
+| **Cloud demo — AWS EKS** | Created and destroyed with Terraform (`make sandbox-up` / `make sandbox-down`) | Pay-per-use — always destroy after the demo |
+
+Cloud credentials are **only** read from environment variables; nothing sensitive is stored in the repository.
+
+---
+
+## Repository layout
+
+```text
+.
+├── docs/
+│   ├── adr/                 # Architecture Decision Records
+│   ├── runbooks/            # Operational procedures
+│   └── architecture.md
+├── src/netops/
+│   ├── domain/              # Entities, value objects, business rules
+│   ├── application/         # Use cases, ports
+│   ├── infrastructure/      # Adapters: DB, Terraform, NetBox, AWS/GCP
+│   ├── api/                 # FastAPI routers, schemas, auth
+│   └── workflows/           # Temporal workflows & activities
+├── tests/{unit,integration,workflows}/
+├── infra/terraform/{modules,envs}/
+├── deploy/{helm,argocd}/
+├── .github/workflows/
+└── docker-compose.yml
+```
+
+---
+
+## Getting started
+
+> Local services (PostgreSQL, Temporal) are planned — this section grows with each step.
+
+### Prerequisites
+
+- Linux, macOS or WSL2
+- [uv](https://docs.astral.sh/uv/) (manages Python 3.12, the virtualenv and the lockfile)
+- Git, Docker
+
+### Setup
+
+```bash
+git clone https://github.com/SNsitso/NetOps-Self-Service-Platform.git
+cd NetOps-Self-Service-Platform
+uv sync                          # create .venv and install locked dependencies
+uv run pre-commit install        # enable git hooks
+cp .env.example .env             # then fill in real values (never commit .env)
+```
+
+### Quality checks
+
+| Command | Purpose |
+| --- | --- |
+| `uv run pytest` | Run the test suite |
+| `uv run ruff check .` | Lint (pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify) |
+| `uv run ruff format .` | Format the code |
+| `uv run mypy` | Static type checking (strict mode) |
+| `uv run pre-commit run --all-files` | Run every git hook on the whole repository |
+
+### Git hooks
+
+Every `git commit` runs, on staged files:
+
+- file hygiene (trailing whitespace, end of file, YAML/TOML syntax, large files, merge conflicts, private keys);
+- **gitleaks** secret scanning — a commit containing an AWS key or token is rejected;
+- **ruff** lint + format;
+- **mypy** strict type checking.
+
+---
+
+## Security principles
+
+- No secrets in the repository; credentials come from environment variables only (`.env.example` provided, `.env` ignored).
+- Least-privilege IAM for every component.
+- Strict input validation at the API boundary and in the domain.
+- Every change requires an explicit human approval and is fully audited.
+- Security scanning in CI: checkov, tflint, Trivy, ruff security rules.
