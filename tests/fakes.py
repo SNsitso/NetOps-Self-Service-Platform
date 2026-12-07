@@ -1,0 +1,116 @@
+"""In-memory adapters for the application ports: fast tests with no database."""
+
+from __future__ import annotations
+
+import copy
+from datetime import UTC, datetime, timedelta
+from types import TracebackType
+from typing import Self
+from uuid import UUID
+
+from netops.application.identity import Principal, Role
+from netops.application.ports import Page
+from netops.domain.change_request.change_request import ChangeRequest
+from netops.domain.change_request.status import ChangeRequestStatus
+from netops.domain.change_request.target import ChangeTarget
+
+T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+
+ALICE = Principal("alice", frozenset({Role.REQUESTER}))
+BOB = Principal("bob", frozenset({Role.APPROVER}))
+CAROL = Principal("carol", frozenset({Role.REQUESTER}))
+NOBODY = Principal("nobody", frozenset())
+DAVE = Principal("dave", frozenset({Role.REQUESTER, Role.APPROVER}))
+
+
+class FixedClock:
+    def __init__(self, at: datetime = T0) -> None:
+        self.at = at
+
+    def now(self) -> datetime:
+        return self.at
+
+    def advance(self, **kwargs: float) -> None:
+        self.at += timedelta(**kwargs)
+
+
+class InMemoryChangeRequestRepository:
+    def __init__(self) -> None:
+        self.rows: dict[UUID, ChangeRequest] = {}
+
+    def add(self, change_request: ChangeRequest) -> None:
+        self.rows[change_request.id] = change_request
+
+    def get(self, change_request_id: UUID) -> ChangeRequest | None:
+        found = self.rows.get(change_request_id)
+        return copy.deepcopy(found)  # like a database: callers get their own copy
+
+    def save(self, change_request: ChangeRequest) -> None:
+        self.rows[change_request.id] = change_request
+
+    def search(
+        self,
+        *,
+        status: ChangeRequestStatus | None,
+        kind: str | None,
+        limit: int,
+        offset: int,
+    ) -> Page:
+        matching = [
+            cr
+            for cr in sorted(self.rows.values(), key=lambda cr: cr.created_at, reverse=True)
+            if (status is None or cr.status is status) and (kind is None or cr.kind == kind)
+        ]
+        return Page(items=tuple(matching[offset : offset + limit]), total=len(matching))
+
+    def find_active_for(self, target: ChangeTarget) -> list[ChangeRequest]:
+        return [
+            cr
+            for cr in self.rows.values()
+            if not cr.status.is_terminal
+            and cr.kind == target.KIND
+            and cr.target.resource_key == target.resource_key
+        ]
+
+
+class InMemoryUnitOfWork:
+    """Shared store; `committed` counts commits so tests can check transactions."""
+
+    def __init__(self) -> None:
+        self.change_requests = InMemoryChangeRequestRepository()
+        self.committed = 0
+        self._snapshot: dict[UUID, ChangeRequest] = {}
+
+    def __call__(self) -> Self:
+        return self
+
+    def __enter__(self) -> Self:
+        self._snapshot = dict(self.change_requests.rows)
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        if exc_type is not None:  # roll back
+            self.change_requests.rows = self._snapshot
+
+    def commit(self) -> None:
+        self._snapshot = dict(self.change_requests.rows)
+        self.committed += 1
+
+
+class FakeAuthenticator:
+    def __init__(self, keys: dict[str, Principal] | None = None) -> None:
+        self.keys = keys or {
+            "alice-key": ALICE,
+            "bob-key": BOB,
+            "carol-key": CAROL,
+            "nobody-key": NOBODY,
+            "dave-key": DAVE,
+        }
+
+    def authenticate(self, api_key: str) -> Principal | None:
+        return self.keys.get(api_key)

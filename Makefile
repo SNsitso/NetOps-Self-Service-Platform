@@ -2,10 +2,10 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs reset test lint format check
+.PHONY: help up down ps logs reset migrate migration run test lint format check
 
 help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-8s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-10s\033[0m %s\n", $$1, $$2}'
 
 ## --- Local stack (docker compose) ---
 up: ## Start the stack and wait until every service is healthy
@@ -24,6 +24,17 @@ reset: ## DELETE all local data (volumes), then start from scratch
 	@read -p "This deletes all local databases. Continue? [y/N] " ans && [ "$$ans" = y ]
 	docker compose down -v
 	docker compose up -d --wait
+
+## --- Application ---
+migrate: ## Apply database migrations (alembic upgrade head)
+	uv run alembic upgrade head
+
+migration: ## Generate a migration from model changes: make migration m="add x"
+	@[ -n "$(m)" ] || { echo 'usage: make migration m="short description"'; exit 1; }
+	uv run alembic revision --autogenerate -m "$(m)"
+
+run: migrate ## Run the API with auto-reload on http://localhost:8000
+	uv run uvicorn --factory netops.bootstrap:create_app --reload --host 127.0.0.1 --port 8000
 
 ## --- Code quality ---
 test: ## Run the test suite

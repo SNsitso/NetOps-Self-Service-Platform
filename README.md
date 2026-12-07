@@ -181,9 +181,11 @@ trail:
 
 ```json
 {
-  "type": "https://netops.example.com/problems/policy-violation",
+  "type": "/problems/policy-violation",
   "title": "The change breaks the network policy",
   "status": 422,
+  "detail": "2 rule(s) broken; fix them and submit a new request",
+  "instance": "/api/v1/change-requests/7d0f6c1e-2b7a-4a51-9d1e-3f1c2b8e9a10",
   "change_request_id": "7d0f6c1e-2b7a-4a51-9d1e-3f1c2b8e9a10",
   "violations": [
     {"code": "FW-001", "message": "ingress from 0.0.0.0/0 is only allowed for TCP ports 80, 443"},
@@ -229,6 +231,22 @@ flowchart TB
 - **Application**: use cases and *ports* (interfaces) the domain needs.
 - **Infrastructure**: *adapters* implementing those ports (database, Terraform, NetBox, cloud SDKs).
 - **API / Portal / Workflows**: entry points that drive the same use cases - the web portal is just another adapter.
+- **Composition root** (`netops/bootstrap.py`): the only module that builds the adapters and plugs them into the ports.
+
+These dependency rules are not just a convention: four
+[import-linter](https://import-linter.readthedocs.io/) contracts in `pyproject.toml` fail the
+build if the domain imports a framework, if the application layer imports an adapter, or if the
+API imports the database code directly.
+
+### Persistence
+
+| Concern | How it is handled |
+| --- | --- |
+| Schema changes | Alembic migrations in `src/netops/infrastructure/db/migrations/`, applied with `make migrate`; `alembic check` proves the models and the migrations match |
+| Audit trail | `change_request_history` is append-only: one row per status change, existing rows are never rewritten |
+| Lost updates | Optimistic locking (`version` column): a write based on a stale read is refused with `409` |
+| Two live changes on the same resource | Checked by the policy (`CHG-001`) **and** guaranteed by a partial unique index on active statuses, so two simultaneous submissions cannot both pass |
+| Transactions | A Unit of Work per use case: everything is committed together, or nothing is |
 
 Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 
@@ -264,7 +282,7 @@ Once the stack is running, the platform can be explored through several web UIs:
 | UI | Purpose | Local URL |
 | --- | --- | --- |
 | **Self-service portal** | Web UI for employees: submit a change, track its status live, and - for approvers - review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | `http://localhost:8000/` *(planned)* |
-| **Swagger UI / ReDoc** | Browse and call the API interactively (submit, approve, track changes) | `http://localhost:8000/docs` *(planned)* |
+| **Swagger UI / ReDoc** | Browse and call the API interactively (submit, approve, track changes) | [`http://localhost:8000/docs`](http://localhost:8000/docs) (`make run`) |
 | **Temporal UI** | Watch each change workflow live: steps, retries, signals, history | [`http://localhost:8233`](http://localhost:8233) |
 | **Grafana** | Dashboards: requests, success/failure rate, workflow duration | `http://localhost:3000` *(planned)* |
 | **ArgoCD** | GitOps view of what is deployed in the cluster | via `kubectl port-forward` *(planned)* |
@@ -295,8 +313,9 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 │   ├── domain/              # Entities, value objects, business rules
 │   ├── application/         # Use cases, ports
 │   ├── infrastructure/      # Adapters: DB, Terraform, NetBox, AWS/GCP
-│   ├── api/                 # FastAPI routers, schemas, auth
-│   └── workflows/           # Temporal workflows & activities
+│   ├── api/                 # FastAPI routers, schemas, Problem Details errors
+│   ├── workflows/           # Temporal workflows & activities
+│   └── bootstrap.py         # Composition root: wires adapters into ports
 ├── tests/{unit,contract,integration,workflows}/
 ├── infra/terraform/{modules,envs}/
 ├── deploy/{helm,argocd}/
@@ -304,6 +323,7 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 │   ├── postgres/init/       # First-start script: databases + dedicated users
 │   └── temporal/            # Schema / namespace jobs, dynamic config
 ├── .github/workflows/
+├── alembic.ini              # Database migrations (URL comes from the environment)
 ├── docker-compose.yml       # Local stack: PostgreSQL, Temporal, Temporal UI
 └── Makefile                 # Command catalogue (`make help`)
 ```
@@ -360,13 +380,30 @@ Design choices:
 | `make logs` | Follow the logs |
 | `make reset` | **Delete all local data** and rebuild from scratch (asks for confirmation) |
 
+### Run the API
+
+```bash
+make up        # PostgreSQL and Temporal
+make run       # apply migrations, then serve the API on http://localhost:8000 (auto-reload)
+curl -s localhost:8000/health/ready
+```
+
+The API reads its database settings from `NETOPS_DB_*` environment variables (or `.env`):
+`NETOPS_DB_PASSWORD` is required; host, port, name and user default to the local stack.
+
+| Command | Effect |
+| --- | --- |
+| `make run` | Migrate, then run the API with auto-reload |
+| `make migrate` | Apply database migrations |
+| `make migration m="add x"` | Generate a migration from model changes (review it before committing) |
+
 ### Quality checks
 
 | Command | Purpose |
 | --- | --- |
 | `make check` | Everything CI runs: lint + tests |
-| `make test` | Run the test suite (`pytest`): unit tests and contract tests on `docs/api/openapi.yaml` |
-| `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy), architecture rules (import-linter: the domain may not import any framework or outer layer) |
+| `make test` | Run the test suite (`pytest`): domain, use cases (in-memory adapters), HTTP API, and contract tests that compare the running API with `docs/api/openapi.yaml` |
+| `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy), architecture rules (import-linter: dependencies point inwards, see [Architecture](#architecture)) |
 | `make format` | Auto-fix lint issues and format the code |
 | `uv run pre-commit run --all-files` | Run every git hook on the whole repository |
 

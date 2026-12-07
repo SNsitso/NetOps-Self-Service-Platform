@@ -153,6 +153,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
 
   /api/v1/change-requests/{change_request_id}/approve:
     parameters:
@@ -186,6 +188,8 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
 
   /api/v1/change-requests/{change_request_id}/reject:
     parameters:
@@ -330,7 +334,9 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
     Unprocessable:
-      description: The body is malformed (`validation-error`) or breaks the policy (`policy-violation`).
+      description: |
+        The input is malformed (`/problems/validation-error`, one entry per field in `errors`)
+        or breaks the network policy (`/problems/policy-violation`).
       content:
         application/problem+json:
           schema:
@@ -589,7 +595,7 @@ components:
         type:
           type: string
           format: uri-reference
-          examples: [https://netops.example.com/problems/policy-violation]
+          examples: [/problems/policy-violation]
         title:
           type: string
         status:

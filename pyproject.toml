@@ -7,7 +7,15 @@ authors = [
     { name = "serge sitsofe", email = "serge.sitsofe@gmail.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.165.2",
+    "psycopg[binary]>=3.3.9",
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.4",
+    "sqlalchemy>=2",
+    "uvicorn[standard]>=0.55.0",
+]
 
 
 
@@ -17,6 +25,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.1",
     "import-linter>=2.17",
     "jsonschema>=4.26.0",
     "mypy>=2.4.1",
@@ -69,3 +78,32 @@ forbidden_modules = [
     "sqlalchemy",
     "temporalio",
 ]
+
+[[tool.importlinter.contracts]]
+name = "The application layer depends only on the domain"
+type = "forbidden"
+source_modules = ["netops.application"]
+forbidden_modules = [
+    "netops.infrastructure",
+    "netops.api",
+    "netops.workflows",
+    "netops.bootstrap",
+    "fastapi",
+    "pydantic",
+    "pydantic_settings",
+    "sqlalchemy",
+    "alembic",
+    "temporalio",
+]
+
+[[tool.importlinter.contracts]]
+name = "Driving adapters never import driven adapters (wiring is done in netops.bootstrap)"
+type = "forbidden"
+source_modules = ["netops.api", "netops.workflows"]
+forbidden_modules = ["netops.infrastructure", "netops.bootstrap", "sqlalchemy", "alembic"]
+
+[[tool.importlinter.contracts]]
+name = "Driven adapters never import driving adapters"
+type = "forbidden"
+source_modules = ["netops.infrastructure"]
+forbidden_modules = ["netops.api", "netops.workflows", "netops.bootstrap", "fastapi"]
