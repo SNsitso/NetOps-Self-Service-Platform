@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration lint format check
+.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration record-histories lint format check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -48,6 +48,9 @@ test-unit: ## Fast tests only: no Docker needed
 
 test-integration: ## Integration tests against a throw-away PostgreSQL (Docker)
 	uv run pytest -m integration
+
+record-histories: ## Re-record workflow histories after an intended, patched workflow change
+	NETOPS_RECORD_HISTORIES=1 uv run pytest tests/workflows/test_replay.py -k record_history
 
 lint: ## Lint, check formatting and type-check
 	uv run ruff check .

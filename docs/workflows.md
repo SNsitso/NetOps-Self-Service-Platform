@@ -166,4 +166,10 @@ imports the database or Terraform directly (enforced by import-linter):
   timeout is tested in milliseconds. Activities are replaced by test doubles to force every
   path (rejection, expiry, apply failure, verification failure, rollback failure).
 - **Activity tests** run the real activity code with in-memory adapters.
-- **Replay tests** replay a recorded history with the current code to catch non-determinism.
+- **Replay tests** replay histories recorded from real runs (`tests/workflows/histories/`:
+  completed, rolled back, expired) with the current code. A change that would break the
+  workflows already running in production fails CI with a `NondeterminismError`. After an
+  intended change guarded with `workflow.patched()`, add new recordings with
+  `make record-histories` and keep the old ones.
+- **Durability test**: the worker running a workflow stops while it waits for approval; a new
+  worker rebuilds the state from the history and finishes the change, without planning again.
