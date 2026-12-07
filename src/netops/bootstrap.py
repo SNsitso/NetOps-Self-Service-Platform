@@ -20,7 +20,7 @@ from netops.application.orchestration import ChangeOrchestrator
 from netops.application.ports import NetworkProvisioner
 from netops.domain.change_request.policy import ChangePolicy
 from netops.infrastructure.clock import SystemClock
-from netops.infrastructure.config import DatabaseSettings, TemporalSettings
+from netops.infrastructure.config import ApiSettings, DatabaseSettings, TemporalSettings
 from netops.infrastructure.db.api_key_store import SqlApiKeyStore
 from netops.infrastructure.db.engine import database_is_ready, make_engine, make_session_factory
 from netops.infrastructure.db.unit_of_work import SqlUnitOfWork
@@ -84,4 +84,5 @@ def create_app() -> FastAPI:
         service=build_change_request_service(db),
         authenticator=build_api_key_service(db),
         readiness=lambda: database_is_ready(db.engine),
+        docs=ApiSettings().docs,
     )

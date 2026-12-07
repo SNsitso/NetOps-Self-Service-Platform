@@ -29,6 +29,13 @@ class DatabaseSettings(BaseSettings):
         )
 
 
+class ApiSettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="NETOPS_API_", env_file=".env", extra="ignore")
+
+    # Swagger UI, ReDoc and openapi.json. Handy in development; production can turn them off.
+    docs: bool = True
+
+
 class TemporalSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="NETOPS_TEMPORAL_", env_file=".env", extra="ignore"
