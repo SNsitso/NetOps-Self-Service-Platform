@@ -71,6 +71,49 @@ flowchart LR
 
 The whole lifecycle is a **durable [Temporal](https://temporal.io/) workflow**: it survives worker crashes and restarts, waits days for an approval if needed, retries transient failures, and runs compensation steps (Saga pattern) on failure.
 
+### Change request lifecycle
+
+Each request is a `ChangeRequest` aggregate whose status can only move along the transitions
+below (enforced in [`domain/change_request/status.py`](src/netops/domain/change_request/status.py)).
+Every move is appended to an audit trail: who, when, from which status to which, and why.
+
+```mermaid
+stateDiagram-v2
+    [*] --> submitted
+    submitted --> validated
+    submitted --> invalid: policy violations
+    validated --> planned: terraform plan
+    planned --> approved
+    planned --> rejected
+    planned --> expired: no decision in time
+    approved --> applying
+    applying --> verifying
+    applying --> rolling_back: apply failed
+    verifying --> completed
+    verifying --> rolling_back: checks failed
+    rolling_back --> rolled_back
+    rolling_back --> rollback_failed
+    submitted --> cancelled
+    validated --> cancelled
+    planned --> cancelled
+    approved --> cancelled
+    invalid --> [*]
+    rejected --> [*]
+    expired --> [*]
+    cancelled --> [*]
+    completed --> [*]
+    rolled_back --> [*]
+    rollback_failed --> [*]
+```
+
+Business rules enforced by the aggregate:
+
+- **Four-eyes principle**: the requester can never approve or reject their own change.
+- A change can be cancelled until it is applied, never once `terraform apply` has started.
+- Rejections, cancellations and rollbacks require a reason; an invalid request keeps its policy
+  violations.
+- All timestamps are timezone-aware; the history is read-only from outside the aggregate.
+
 ---
 
 ## Architecture
