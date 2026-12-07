@@ -472,7 +472,7 @@ Every `git commit` runs, on staged files:
 | Domain | `tests/unit/domain/` | Lifecycle, value objects and every policy rule, with no I/O (TDD) | milliseconds |
 | Use cases | `tests/unit/application/` | Roles, four-eyes principle, policy screening, API keys, with in-memory adapters | milliseconds |
 | HTTP | `tests/unit/api/` | Status codes, Problem Details, validation, authentication, with in-memory adapters | milliseconds |
-| Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path, with stand-in activities and with the real use cases | milliseconds |
+| Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path (approval, expiry, retries, rollback) with stand-in activities and with the real use cases; **replay** of recorded histories to catch non-deterministic changes; survival of a worker loss | milliseconds |
 | Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
 | Integration | `tests/integration/` | Real PostgreSQL 17 started by [testcontainers](https://testcontainers.com/): migrations, SQL, optimistic locking, the unique index behind `CHG-001`, the full HTTP stack wired like production | seconds |
 
