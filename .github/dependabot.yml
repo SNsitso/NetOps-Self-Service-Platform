@@ -31,6 +31,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # A PostgreSQL major upgrade changes the on-disk data format (needs pg_upgrade
+      # or dump/restore): it is a planned migration, never an automatic bump.
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: build
 
