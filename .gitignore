@@ -1,7 +1,7 @@
-# Personal learning journal (French) — never committed
+# Personal learning journal (French) - never committed
 PROGRESS.md
 
-# Local AI assistant instructions — never committed
+# Local AI assistant instructions - never committed
 CLAUDE.md
 
 # Python
@@ -23,7 +23,7 @@ dist/
 htmlcov/
 coverage.xml
 
-# Secrets — never commit real values
+# Secrets - never commit real values
 .env
 .env.*
 !.env.example

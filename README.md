@@ -1,6 +1,6 @@
 # NetOps Self-Service Platform
 
-> Self-service network changes — **safe, fast, auditable and reversible** — powered by an API-first Python backend, Temporal workflows and Terraform.
+> Self-service network changes - **safe, fast, auditable and reversible** - powered by an API-first Python backend, Temporal workflows and Terraform.
 
 ![Status](https://img.shields.io/badge/status-work%20in%20progress-orange)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
@@ -26,7 +26,7 @@
 
 ## The problem
 
-In many organizations, a simple network change — opening a firewall port, adding a DNS record, registering a backend behind a load balancer — goes through a ticket, waits in a queue, is applied by hand by a network engineer, and is rarely verified or easy to roll back. This is slow, error-prone and hard to audit.
+In many organizations, a simple network change - opening a firewall port, adding a DNS record, registering a backend behind a load balancer - goes through a ticket, waits in a queue, is applied by hand by a network engineer, and is rarely verified or easy to roll back. This is slow, error-prone and hard to audit.
 
 ## The solution
 
@@ -105,7 +105,7 @@ flowchart TB
 - **Domain**: entities, value objects (`Cidr`, `Port`, `Protocol`…) and business rules. Pure Python, fully unit-tested.
 - **Application**: use cases and *ports* (interfaces) the domain needs.
 - **Infrastructure**: *adapters* implementing those ports (database, Terraform, NetBox, cloud SDKs).
-- **API / Portal / Workflows**: entry points that drive the same use cases — the web portal is just another adapter.
+- **API / Portal / Workflows**: entry points that drive the same use cases - the web portal is just another adapter.
 
 Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/) *(planned)*.
 
@@ -133,7 +133,7 @@ Once the stack is running, the platform can be explored through several web UIs:
 
 | UI | Purpose | Local URL *(planned)* |
 | --- | --- | --- |
-| **Self-service portal** | Web UI for employees: submit a change, track its status live, and — for approvers — review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | `http://localhost:8000/` |
+| **Self-service portal** | Web UI for employees: submit a change, track its status live, and - for approvers - review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | `http://localhost:8000/` |
 | **Swagger UI / ReDoc** | Browse and call the API interactively (submit, approve, track changes) | `http://localhost:8000/docs` |
 | **Temporal UI** | Watch each change workflow live: steps, retries, signals, history | `http://localhost:8080` |
 | **Grafana** | Dashboards: requests, success/failure rate, workflow duration | `http://localhost:3000` |
@@ -146,9 +146,9 @@ Once the stack is running, the platform can be explored through several web UIs:
 
 | Target | Description | Cost |
 | --- | --- | --- |
-| **Local — docker-compose** | API, worker, PostgreSQL, Temporal, NetBox, LocalStack | Free |
-| **Local — kind + Helm + ArgoCD** | Same platform on a local Kubernetes cluster, deployed the GitOps way | Free |
-| **Cloud demo — AWS EKS** | Created and destroyed with Terraform (`make sandbox-up` / `make sandbox-down`) | Pay-per-use — always destroy after the demo |
+| **Local - docker-compose** | API, worker, PostgreSQL, Temporal, NetBox, LocalStack | Free |
+| **Local - kind + Helm + ArgoCD** | Same platform on a local Kubernetes cluster, deployed the GitOps way | Free |
+| **Cloud demo - AWS EKS** | Created and destroyed with Terraform (`make sandbox-up` / `make sandbox-down`) | Pay-per-use - always destroy after the demo |
 
 Cloud credentials are **only** read from environment variables; nothing sensitive is stored in the repository.
 
@@ -179,7 +179,7 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 
 ## Getting started
 
-> Local services (PostgreSQL, Temporal) are planned — this section grows with each step.
+> Local services (PostgreSQL, Temporal) are planned - this section grows with each step.
 
 ### Prerequisites
 
@@ -212,7 +212,7 @@ cp .env.example .env             # then fill in real values (never commit .env)
 Every `git commit` runs, on staged files:
 
 - file hygiene (trailing whitespace, end of file, YAML/TOML syntax, large files, merge conflicts, private keys);
-- **gitleaks** secret scanning — a commit containing an AWS key or token is rejected;
+- **gitleaks** secret scanning - a commit containing an AWS key or token is rejected;
 - **ruff** lint + format;
 - **mypy** strict type checking.
 
