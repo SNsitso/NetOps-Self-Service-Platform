@@ -7,20 +7,32 @@ import pytest
 
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.change_request.status import ChangeRequestStatus
+from netops.domain.change_request.target import ChangeAction
 from netops.domain.errors import (
     InvalidTransitionError,
     InvalidValueError,
     SegregationOfDutiesError,
 )
+from netops.domain.firewall.rule import Direction, FirewallRule
+from netops.domain.shared.network import Cidr, PortRange, Protocol
 
 S = ChangeRequestStatus
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+RULE = FirewallRule(
+    security_group="billing-frontend",
+    direction=Direction.INGRESS,
+    protocol=Protocol.TCP,
+    ports=PortRange.single(443),
+    peer=Cidr.parse("10.20.0.0/16"),
+)
 
 
 def submit(requester: str = "alice", at: datetime = T0) -> ChangeRequest:
     return ChangeRequest.submit(
         id=uuid4(),
         requester=requester,
+        action=ChangeAction.CREATE,
+        target=RULE,
         justification="Open HTTPS for the billing frontend",
         at=at,
     )
@@ -45,6 +57,9 @@ class TestSubmit:
         assert entry.from_status is None
         assert entry.to_status is S.SUBMITTED
         assert entry.actor == "alice"
+        assert cr.action is ChangeAction.CREATE
+        assert cr.target == RULE
+        assert cr.kind == "firewall_rule"
 
     def test_requester_is_required(self) -> None:
         with pytest.raises(InvalidValueError, match="requester"):
@@ -53,7 +68,14 @@ class TestSubmit:
     @pytest.mark.parametrize("justification", ["", "too short", "x" * 1001])
     def test_justification_must_be_meaningful(self, justification: str) -> None:
         with pytest.raises(InvalidValueError, match="justification"):
-            ChangeRequest.submit(id=uuid4(), requester="alice", justification=justification, at=T0)
+            ChangeRequest.submit(
+                id=uuid4(),
+                requester="alice",
+                action=ChangeAction.CREATE,
+                target=RULE,
+                justification=justification,
+                at=T0,
+            )
 
     def test_timestamps_must_be_timezone_aware(self) -> None:
         with pytest.raises(InvalidValueError, match="timezone"):
