@@ -1,0 +1,20 @@
+# Architecture Decision Records
+
+An Architecture Decision Record (ADR) captures **one** significant architecture decision: its
+context, the options considered, the choice made and its consequences, both positive and negative.
+
+## Rules
+
+- One decision per ADR, numbered in order: `NNNN-short-slug.md`.
+- Start from [`template.md`](template.md).
+- An ADR is proposed in a pull request; it becomes **Accepted** when the pull request is merged.
+- An accepted ADR is **never rewritten**. If the decision changes, a new ADR supersedes it and
+  the old one is marked `Superseded by ADR-NNNN`. The history of the reasoning is kept.
+
+## Index
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0001](0001-ddd-hexagonal-architecture.md) | Domain-Driven Design with a hexagonal architecture | Accepted |
+| [0002](0002-self-hosted-temporal-on-postgresql.md) | Self-hosted Temporal server with PostgreSQL persistence | Accepted |
+| [0003](0003-self-service-portal-htmx-jinja2.md) | Server-rendered self-service portal with FastAPI, Jinja2 and HTMX | Accepted |
