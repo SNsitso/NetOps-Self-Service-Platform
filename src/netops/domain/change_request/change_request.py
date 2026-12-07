@@ -160,9 +160,10 @@ class ChangeRequest:
 
     # ------------------------------------------------------------------ decision
 
-    def approve(self, approver: str, *, at: datetime) -> None:
+    def approve(self, approver: str, *, at: datetime, comment: str | None = None) -> None:
         approver = self._require_other_than_requester(approver)
-        self._transition(_S.APPROVED, actor=approver, at=at)
+        comment = comment.strip() if comment else None
+        self._transition(_S.APPROVED, actor=approver, at=at, reason=comment or None)
         self._approver = approver
 
     def reject(self, approver: str, *, reason: str, at: datetime) -> None:

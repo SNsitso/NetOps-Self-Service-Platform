@@ -1,0 +1,81 @@
+"""Ports: what the application needs from the outside world, as interfaces.
+
+Infrastructure adapters implement them (PostgreSQL, system clock...); tests use
+in-memory fakes. The application never knows which one it is talking to.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from types import TracebackType
+from typing import Protocol, Self
+from uuid import UUID
+
+from netops.application.identity import Principal
+from netops.domain.change_request.change_request import ChangeRequest
+from netops.domain.change_request.status import ChangeRequestStatus
+from netops.domain.change_request.target import ChangeTarget
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    items: tuple[ChangeRequest, ...]
+    total: int
+
+
+class ChangeRequestRepository(Protocol):
+    def add(self, change_request: ChangeRequest) -> None: ...
+
+    def get(self, change_request_id: UUID) -> ChangeRequest | None: ...
+
+    def save(self, change_request: ChangeRequest) -> None:
+        """Persist the new state of a change request loaded with `get`."""
+        ...
+
+    def search(
+        self,
+        *,
+        status: ChangeRequestStatus | None,
+        kind: str | None,
+        limit: int,
+        offset: int,
+    ) -> Page:
+        """Newest first."""
+        ...
+
+    def find_active_for(self, target: ChangeTarget) -> list[ChangeRequest]:
+        """Change requests on the same resource that are not in a terminal status."""
+        ...
+
+
+class UnitOfWork(Protocol):
+    """One business transaction: everything is committed together, or nothing is."""
+
+    @property
+    def change_requests(self) -> ChangeRequestRepository: ...
+
+    def __enter__(self) -> Self: ...
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        """Roll back whatever was not committed."""
+        ...
+
+    def commit(self) -> None: ...
+
+
+class Clock(Protocol):
+    def now(self) -> datetime:
+        """The current time, timezone-aware."""
+        ...
+
+
+class Authenticator(Protocol):
+    def authenticate(self, api_key: str) -> Principal | None:
+        """The owner of `api_key`, or None if the key is unknown or revoked."""
+        ...

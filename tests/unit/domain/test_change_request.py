@@ -111,6 +111,13 @@ class TestHappyPath:
 
         last = cr.history[-1]
         assert (last.from_status, last.to_status, last.actor) == (S.PLANNED, S.APPROVED, "bob")
+        assert last.reason is None
+
+    def test_an_approval_comment_is_kept_in_the_history(self) -> None:
+        cr = planned()
+        cr.approve("bob", at=T0 + timedelta(minutes=5), comment="  Checked with the SRE team ")
+
+        assert cr.history[-1].reason == "Checked with the SRE team"
 
 
 class TestRulesOnApproval:
