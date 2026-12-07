@@ -1,0 +1,24 @@
+{% macro badge(status) -%}
+<span class="badge badge-{{ status | status_tone }}">{{ status | status_label }}</span>
+{%- endmacro %}
+
+{% macro field(name, label, values, errors, help="", type="text", required=true, attrs="") %}
+<div class="field{% if errors.get(name) %} has-error{% endif %}">
+  <label for="f-{{ name }}">{{ label }}{% if not required %} <span class="optional">(optional)</span>{% endif %}</label>
+  <input id="f-{{ name }}" name="{{ name }}" type="{{ type }}" value="{{ values.get(name, '') }}"{% if required %} required{% endif %} {{ attrs | safe }}{% if errors.get(name) %} aria-invalid="true" aria-describedby="e-{{ name }}"{% endif %}>
+  {% if help %}<p class="help">{{ help }}</p>{% endif %}
+  {% if errors.get(name) %}<p class="error" id="e-{{ name }}">{{ errors[name] }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{% macro choice(name, label, options, values, errors) %}
+<div class="field{% if errors.get(name) %} has-error{% endif %}">
+  <label for="f-{{ name }}">{{ label }}</label>
+  <select id="f-{{ name }}" name="{{ name }}" required>
+    {% for option in options %}
+    <option value="{{ option }}"{% if values.get(name) == option %} selected{% endif %}>{{ option }}</option>
+    {% endfor %}
+  </select>
+  {% if errors.get(name) %}<p class="error">{{ errors[name] }}</p>{% endif %}
+</div>
+{% endmacro %}

@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 from fastapi import FastAPI
 
+from netops.api.portal.routes import register_portal
 from netops.api.problems import register_problem_handlers
 from netops.api.routers import change_requests, health
 from netops.application.change_requests import ChangeRequestService
@@ -30,4 +31,5 @@ def create_app(
     register_problem_handlers(app)
     app.include_router(change_requests.router)
     app.include_router(health.router)
+    register_portal(app)
     return app

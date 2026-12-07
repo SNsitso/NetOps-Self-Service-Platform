@@ -289,6 +289,7 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 | [0004](docs/adr/0004-api-first-openapi-contract.md) | API-first with a hand-written OpenAPI contract and Problem Details errors |
 | [0005](docs/adr/0005-personal-api-keys-with-roles.md) | Personal API keys with roles, stored as SHA-256 digests |
 | [0006](docs/adr/0006-database-first-human-decisions.md) | Human decisions are recorded in the database first, then signalled to the workflow |
+| [0007](docs/adr/0007-portal-sessions-with-api-key-cookie.md) | Portal sign-in with the personal API key in a hardened cookie |
 
 ---
 
@@ -314,12 +315,37 @@ Once the stack is running, the platform can be explored through several web UIs:
 
 | UI | Purpose | Local URL |
 | --- | --- | --- |
-| **Self-service portal** | Web UI for employees: submit a change, track its status live, and - for approvers - review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | `http://localhost:8000/` *(planned)* |
+| **Self-service portal** | Web UI for employees: submit a change, track its status live, and - for approvers - review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | [`http://localhost:8000/portal`](http://localhost:8000/portal) (`make run`) |
 | **Swagger UI / ReDoc** | Browse and call the API interactively (submit, approve, track changes) | [`http://localhost:8000/docs`](http://localhost:8000/docs) (`make run`) |
 | **Temporal UI** | Watch each change workflow live: steps, retries, signals, history | [`http://localhost:8233`](http://localhost:8233) |
 | **Grafana** | Dashboards: requests, success/failure rate, workflow duration | `http://localhost:3000` *(planned)* |
 | **ArgoCD** | GitOps view of what is deployed in the cluster | via `kubectl port-forward` *(planned)* |
 | **NetBox** | Source of truth for IP prefixes and DNS records | `http://localhost:8001` *(planned)* |
+
+### Self-service portal
+
+The portal is for people who will never write a JSON payload. It is a second driving adapter on
+the same use cases as the REST API ([ADR-0003](docs/adr/0003-self-service-portal-htmx-jinja2.md)):
+the same schemas, value objects and policy validate a form and an API call, so no rule is
+written twice.
+
+| Page | Who | What it does |
+| --- | --- | --- |
+| **Sign in** | everyone | Paste your personal API key (`netops api-key create`) |
+| **New request** | requester | One guided form per kind of change; mistakes are shown next to the field, policy violations (`FW-001`...) on the result page |
+| **My requests** | requester | Your changes, each status refreshing by itself (HTMX polling stops when the change is finished) |
+| **Change** | everyone | Target, justification, history, live workflow stage and approval deadline, the Terraform plan coloured like a terminal, and the decision buttons your role allows |
+| **Approvals** | approver | The changes waiting for a decision; your own requests are flagged, another approver decides (four-eyes) |
+
+How it stays safe in a browser ([ADR-0007](docs/adr/0007-portal-sessions-with-api-key-cookie.md)):
+
+- the key lives in an `HttpOnly`, `Secure`, `SameSite=Strict`, `__Host-` cookie, authenticated on
+  every request like the `X-API-Key` header: a revoked key is locked out at once;
+- every form and HTMX request carries a CSRF token (HMAC of the key), and the sign-in form a
+  double-submit token against login CSRF;
+- Jinja2 autoescaping on, a strict Content Security Policy (no inline script, no third-party
+  origin, no framing), HTMX served by the API itself (pinned 2.0.4, checked against the npm
+  registry checksum).
 
 ---
 
@@ -348,6 +374,7 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 │   ├── application/         # Use cases, ports
 │   ├── infrastructure/      # Adapters: DB, Terraform, NetBox, AWS/GCP
 │   ├── api/                 # FastAPI routers, schemas, Problem Details errors
+│   │   └── portal/          # Self-service portal: Jinja2 templates, HTMX, session and CSRF
 │   ├── workflows/           # Temporal workflow & activities (deterministic orchestration)
 │   ├── bootstrap.py         # Composition root: wires adapters into ports
 │   ├── worker.py            # Temporal worker entry point
@@ -427,6 +454,10 @@ KEY=$(uv run netops api-key create --owner alice --role requester)
 curl -s localhost:8000/api/v1/change-requests -H "X-API-Key: $KEY"
 ```
 
+Then open the portal at [`http://localhost:8000/portal`](http://localhost:8000/portal) and sign in
+with the key (create an `approver` key too, to review and approve changes; run `make worker` so
+changes get planned).
+
 The API reads its database settings from `NETOPS_DB_*` environment variables (or `.env`):
 `NETOPS_DB_PASSWORD` is required; host, port, name and user default to the local stack.
 
@@ -487,6 +518,7 @@ Every `git commit` runs, on staged files:
 | Domain | `tests/unit/domain/` | Lifecycle, value objects and every policy rule, with no I/O (TDD) | milliseconds |
 | Use cases | `tests/unit/application/` | Roles, four-eyes principle, policy screening, API keys, with in-memory adapters | milliseconds |
 | HTTP | `tests/unit/api/` | Status codes, Problem Details, validation, authentication, with in-memory adapters | milliseconds |
+| Portal | `tests/unit/api/test_portal*.py` | Sign-in, cookie attributes, CSRF, security headers, escaping, every page and decision through the real FastAPI app | milliseconds |
 | Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path (approval, expiry, retries, rollback) with stand-in activities and with the real use cases; **replay** of recorded histories to catch non-deterministic changes; survival of a worker loss | milliseconds |
 | API to workflow | `tests/workflows/test_api_to_workflow.py` | An HTTP request goes through the real Temporal client adapter, a worker and the real activities, until the change is completed on the (fake) network | seconds |
 | Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
@@ -525,6 +557,7 @@ Supply-chain and security hardening:
 - Every change requires an explicit human approval, by someone other than the requester (four-eyes principle), and is fully audited.
 - Personal, revocable API keys; only SHA-256 digests are stored, compared in constant time.
 - Unknown fields in requests are refused (no mass assignment); identity always comes from the key.
+- Portal: hardened session cookie, CSRF tokens, autoescaping, strict Content Security Policy, no third-party scripts ([ADR-0007](docs/adr/0007-portal-sessions-with-api-key-cookie.md)).
 - Secret scanning on every commit (pre-commit) and on the full git history (CI).
 - CI actions pinned to commit SHAs; least-privilege `GITHUB_TOKEN`; protected `main` branch.
 - Planned: checkov, tflint and Trivy scans in CI.

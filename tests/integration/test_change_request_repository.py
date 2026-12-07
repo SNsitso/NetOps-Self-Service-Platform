@@ -127,6 +127,8 @@ def test_search_filters_sorts_and_paginates(db: Database) -> None:
         dns = repo.search(status=S.VALIDATED, kind="dns_record", limit=10, offset=0)
         assert [cr.id for cr in dns.items] == [middle.id]
         assert repo.search(status=S.APPROVED, kind=None, limit=10, offset=0).total == 0
+        assert repo.search(status=None, kind=None, limit=10, offset=0, requester="alice").total == 3
+        assert repo.search(status=None, kind=None, limit=10, offset=0, requester="bob").total == 0
 
 
 def test_find_active_ignores_finished_requests(db: Database) -> None:

@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}{{ cr | describe }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <p class="muted small">{{ KIND_LABELS[cr.kind] }} &middot; {{ cr.action }}</p>
+    <h1>{{ cr | describe }}</h1>
+  </div>
+  {% include "_live.html" %}
+</div>
+
+{% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+
+<div class="columns">
+  <section class="card">
+    <h2>Request</h2>
+    <dl class="facts">
+      <dt>Requested by</dt><dd>{{ cr.requester }}</dd>
+      <dt>Submitted</dt><dd>{{ cr.created_at | when }}</dd>
+      {% if cr.approver %}<dt>Approved by</dt><dd>{{ cr.approver }}</dd>{% endif %}
+      {% for key, value in target.items() %}
+      <dt>{{ key | replace("_", " ") | capitalize }}</dt><dd><code>{{ value if value is not none else "-" }}</code></dd>
+      {% endfor %}
+    </dl>
+    <h3>Justification</h3>
+    <p class="justification">{{ cr.justification }}</p>
+  </section>
+
+  <section class="card">
+    <h2>History</h2>
+    <ol class="timeline">
+      {% for change in cr.history %}
+      <li>
+        <strong>{{ change.to_status | status_label }}</strong>
+        <span class="muted small">{{ change.at | when }} &middot; {{ change.actor }}</span>
+        {% if change.reason %}<div class="reason">{{ change.reason }}</div>{% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+  </section>
+</div>
+
+{% if cr.violations %}
+<section class="card danger">
+  <h2>Refused by the network policy</h2>
+  <ul class="violations">
+    {% for violation in cr.violations %}
+    <li><code>{{ violation.code }}</code> {{ violation.message }}</li>
+    {% endfor %}
+  </ul>
+  <p>Fix the request and <a href="/portal/requests/new?kind={{ cr.kind }}">submit a new one</a>.</p>
+</section>
+{% endif %}
+
+{% if cr.plan %}
+<section class="card">
+  <h2>Planned change</h2>
+  <p class="muted small">What will happen to the network if this change is approved (Terraform plan).</p>
+  <pre class="plan">{% for line in cr.plan.splitlines() %}<span class="{{ line | plan_tone }}">{{ line }}</span>{% endfor %}</pre>
+</section>
+{% elif cr.status in ("validated", "submitted") %}
+<section class="card"><p class="muted">The plan is being prepared.</p></section>
+{% endif %}
+
+{% if can_decide or can_cancel %}
+<section class="card actions">
+  <h2>Decision</h2>
+  {% if can_decide %}
+  <form method="post" action="/portal/requests/{{ cr.id }}/approve">
+    <input type="hidden" name="csrf_token" value="{{ session.csrf }}">
+    <div class="field">
+      <label for="approve-comment">Comment <span class="optional">(optional)</span></label>
+      <input id="approve-comment" name="comment" maxlength="1000">
+    </div>
+    <button type="submit" class="button success">Approve</button>
+  </form>
+  <form method="post" action="/portal/requests/{{ cr.id }}/reject">
+    <input type="hidden" name="csrf_token" value="{{ session.csrf }}">
+    <div class="field">
+      <label for="reject-reason">Reason for rejecting</label>
+      <input id="reject-reason" name="comment" maxlength="1000" required>
+    </div>
+    <button type="submit" class="button danger">Reject</button>
+  </form>
+  {% elif cr.status == "planned" and cr.requester == session.principal.name %}
+  <p class="muted">Another approver must review your own request (four-eyes principle).</p>
+  {% endif %}
+  {% if can_cancel %}
+  <form method="post" action="/portal/requests/{{ cr.id }}/cancel">
+    <input type="hidden" name="csrf_token" value="{{ session.csrf }}">
+    <div class="field">
+      <label for="cancel-reason">Reason for cancelling</label>
+      <input id="cancel-reason" name="comment" maxlength="1000" required>
+    </div>
+    <button type="submit" class="button secondary">Cancel the change</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

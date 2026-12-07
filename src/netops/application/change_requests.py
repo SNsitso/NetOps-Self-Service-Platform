@@ -94,11 +94,14 @@ class ChangeRequestService:
         *,
         status: ChangeRequestStatus | None = None,
         kind: str | None = None,
+        requester: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> Page:
         with self._uow() as uow:
-            return uow.change_requests.search(status=status, kind=kind, limit=limit, offset=offset)
+            return uow.change_requests.search(
+                status=status, kind=kind, requester=requester, limit=limit, offset=offset
+            )
 
     def approve(
         self, principal: Principal, change_request_id: UUID, *, comment: str | None = None

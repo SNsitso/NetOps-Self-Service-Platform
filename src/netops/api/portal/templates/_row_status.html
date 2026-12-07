@@ -1,0 +1,2 @@
+{% from "_macros.html" import badge %}
+<td class="status"{% if not cr.status.is_terminal %} hx-get="/portal/requests/{{ cr.id }}/row-status" hx-trigger="every {{ POLL_EVERY }}" hx-swap="outerHTML"{% endif %}>{{ badge(cr.status) }}</td>

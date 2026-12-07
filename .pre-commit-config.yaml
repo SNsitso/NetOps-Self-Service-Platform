@@ -1,5 +1,7 @@
 # Run `uv run pre-commit install` once after cloning.
 # Hooks run on staged files at every `git commit`.
+# Vendored third-party files are kept byte for byte (checked against their published checksum).
+exclude: ^src/netops/api/portal/static/.*\.min\.js$
 repos:
   # Generic file hygiene
   - repo: https://github.com/pre-commit/pre-commit-hooks

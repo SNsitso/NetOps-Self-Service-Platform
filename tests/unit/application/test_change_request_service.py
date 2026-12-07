@@ -135,6 +135,19 @@ class TestRead:
         assert service.search(status=S.INVALID).items == (invalid,)
         assert service.search(kind="dns_record").total == 0
 
+    def test_search_by_requester(self, service: ChangeRequestService) -> None:
+        mine = submit(service)
+        theirs = service.submit(
+            CAROL,
+            action=ChangeAction.CREATE,
+            target=rule(port=8443),
+            justification="Carol needs this one for reporting",
+        )
+
+        assert service.search(requester="alice").items == (mine,)
+        assert service.search(requester="carol").items == (theirs,)
+        assert service.search(requester="nobody").total == 0
+
 
 class TestDecision:
     def test_an_approver_approves_a_planned_change(
