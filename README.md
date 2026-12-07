@@ -22,6 +22,7 @@
 - [Deployment](#deployment)
 - [Repository layout](#repository-layout)
 - [Getting started](#getting-started)
+- [Testing strategy](#testing-strategy)
 - [Continuous integration](#continuous-integration)
 - [Security principles](#security-principles)
 
@@ -423,8 +424,9 @@ The API reads its database settings from `NETOPS_DB_*` environment variables (or
 
 | Command | Purpose |
 | --- | --- |
-| `make check` | Everything CI runs: lint + tests |
-| `make test` | Run the test suite (`pytest`): domain, use cases (in-memory adapters), HTTP API, and contract tests that compare the running API with `docs/api/openapi.yaml` |
+| `make check` | Everything CI runs: lint + all tests with coverage |
+| `make test` | Every test with branch coverage (fails under 95%); see [Testing strategy](#testing-strategy) |
+| `make test-unit` / `make test-integration` | Fast tests only (no Docker) / tests against a throw-away PostgreSQL |
 | `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy), architecture rules (import-linter: dependencies point inwards, see [Architecture](#architecture)) |
 | `make format` | Auto-fix lint issues and format the code |
 | `uv run pre-commit run --all-files` | Run every git hook on the whole repository |
@@ -440,13 +442,29 @@ Every `git commit` runs, on staged files:
 
 ---
 
+## Testing strategy
+
+| Level | Location | What it proves | Speed |
+| --- | --- | --- | --- |
+| Domain | `tests/unit/domain/` | Lifecycle, value objects and every policy rule, with no I/O (TDD) | milliseconds |
+| Use cases | `tests/unit/application/` | Roles, four-eyes principle, policy screening, API keys, with in-memory adapters | milliseconds |
+| HTTP | `tests/unit/api/` | Status codes, Problem Details, validation, authentication, with in-memory adapters | milliseconds |
+| Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
+| Integration | `tests/integration/` | Real PostgreSQL 17 started by [testcontainers](https://testcontainers.com/): migrations, SQL, optimistic locking, the unique index behind `CHG-001`, the full HTTP stack wired like production | seconds |
+
+`make test` runs everything with branch coverage (the build fails under 95%); `make test-unit`
+skips the tests that need Docker. Integration tests start their own database: nothing to set up,
+no shared state with the local stack.
+
+---
+
 ## Continuous integration
 
-Every pull request (and every push to `main`) runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub Actions. Both jobs run in parallel, in about 15 seconds:
+Every pull request (and every push to `main`) runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub Actions. Both jobs run in parallel, in under a minute:
 
 | Job | What it does |
 | --- | --- |
-| **Lint, type-check and tests** | `uv sync --locked` (fails if `uv.lock` is out of date), then `make check`: the exact command developers run locally |
+| **Lint, type-check and tests** | `uv sync --locked` (fails if `uv.lock` is out of date), then `make check`: the exact command developers run locally, including the integration tests against a throw-away PostgreSQL (Docker is available on the runner) |
 | **Secret scanning (full git history)** | gitleaks on **every commit**, not only the latest one: a secret committed then deleted is still caught |
 
 Supply-chain and security hardening:

@@ -264,3 +264,22 @@ class TestDecisions:
         assert own.status_code == 200
         assert own.json()["status"] == "cancelled"
         assert again.status_code == 409
+
+
+def test_a_concurrent_write_is_a_409(
+    client: TestClient, submit: Submit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from netops.application.errors import ConflictError
+
+    cr_id = submit().json()["id"]
+
+    def conflict(*args: object, **kwargs: object) -> None:
+        raise ConflictError("the change request was modified by someone else")
+
+    monkeypatch.setattr(client.app.state.service, "cancel", conflict)  # type: ignore[attr-defined]
+    response = client.post(
+        f"/api/v1/change-requests/{cr_id}/cancel", json={"reason": "x"}, headers=as_user("alice")
+    )
+
+    assert response.status_code == 409
+    assert response.json()["type"] == "/problems/conflict"
