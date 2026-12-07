@@ -131,14 +131,14 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/) *(planne
 
 Once the stack is running, the platform can be explored through several web UIs:
 
-| UI | Purpose | Local URL *(planned)* |
+| UI | Purpose | Local URL |
 | --- | --- | --- |
-| **Self-service portal** | Web UI for employees: submit a change, track its status live, and - for approvers - review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | `http://localhost:8000/` |
-| **Swagger UI / ReDoc** | Browse and call the API interactively (submit, approve, track changes) | `http://localhost:8000/docs` |
-| **Temporal UI** | Watch each change workflow live: steps, retries, signals, history | `http://localhost:8080` |
-| **Grafana** | Dashboards: requests, success/failure rate, workflow duration | `http://localhost:3000` |
-| **ArgoCD** | GitOps view of what is deployed in the cluster | via `kubectl port-forward` |
-| **NetBox** | Source of truth for IP prefixes and DNS records | `http://localhost:8001` |
+| **Self-service portal** | Web UI for employees: submit a change, track its status live, and - for approvers - review the Terraform plan and approve or reject (FastAPI + Jinja2 + HTMX) | `http://localhost:8000/` *(planned)* |
+| **Swagger UI / ReDoc** | Browse and call the API interactively (submit, approve, track changes) | `http://localhost:8000/docs` *(planned)* |
+| **Temporal UI** | Watch each change workflow live: steps, retries, signals, history | [`http://localhost:8233`](http://localhost:8233) |
+| **Grafana** | Dashboards: requests, success/failure rate, workflow duration | `http://localhost:3000` *(planned)* |
+| **ArgoCD** | GitOps view of what is deployed in the cluster | via `kubectl port-forward` *(planned)* |
+| **NetBox** | Source of truth for IP prefixes and DNS records | `http://localhost:8001` *(planned)* |
 
 ---
 
@@ -171,15 +171,17 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 ├── tests/{unit,integration,workflows}/
 ├── infra/terraform/{modules,envs}/
 ├── deploy/{helm,argocd}/
+├── docker/                  # Config mounted into local containers
+│   ├── postgres/init/       # First-start script: databases + dedicated users
+│   └── temporal/            # Schema / namespace jobs, dynamic config
 ├── .github/workflows/
-└── docker-compose.yml
+├── docker-compose.yml       # Local stack: PostgreSQL, Temporal, Temporal UI
+└── Makefile                 # Command catalogue (`make help`)
 ```
 
 ---
 
 ## Getting started
-
-> Local services (PostgreSQL, Temporal) are planned - this section grows with each step.
 
 ### Prerequisites
 
@@ -197,14 +199,46 @@ uv run pre-commit install        # enable git hooks
 cp .env.example .env             # then fill in real values (never commit .env)
 ```
 
+Every password in `.env` must be set: Compose refuses to start if one is missing.
+
+### Local stack
+
+```bash
+make up      # start everything and wait until it is healthy (~20 s)
+make ps      # services and status
+make help    # every available command
+```
+
+| Service | Role | Address (from your machine) |
+| --- | --- | --- |
+| `postgres` | PostgreSQL 17: `netops` database (app) + `temporal`, `temporal_visibility` (Temporal) | `localhost:5432` |
+| `temporal-schema` | One-shot job: creates / upgrades the Temporal schema, then exits | - |
+| `temporal` | Temporal server 1.32 (gRPC frontend used by the API and the worker) | `localhost:7233` |
+| `temporal-create-namespace` | One-shot job: registers the `default` namespace (7-day retention), then exits | - |
+| `temporal-ui` | Temporal Web UI | [`http://localhost:8233`](http://localhost:8233) |
+
+Design choices:
+
+- **Start-up order** is enforced with `depends_on` conditions: `postgres` healthy → schema job completed → `temporal` healthy → namespace job and UI.
+- **Least privilege**: one PostgreSQL user per consumer (`netops`, `temporal`), each limited to its own databases; the superuser is for administration only.
+- **Idempotent jobs**: schema migration and namespace creation are safe to re-run at every `make up`.
+- **Localhost only**: every port is bound to `127.0.0.1`, never exposed to the network.
+- **Pinned image versions**, never `latest`.
+
+| Command | Effect |
+| --- | --- |
+| `make up` / `make down` | Start / stop the stack (data is kept) |
+| `make logs` | Follow the logs |
+| `make reset` | **Delete all local data** and rebuild from scratch (asks for confirmation) |
+
 ### Quality checks
 
 | Command | Purpose |
 | --- | --- |
-| `uv run pytest` | Run the test suite |
-| `uv run ruff check .` | Lint (pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify) |
-| `uv run ruff format .` | Format the code |
-| `uv run mypy` | Static type checking (strict mode) |
+| `make check` | Everything CI runs: lint + tests |
+| `make test` | Run the test suite (`pytest`) |
+| `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy) |
+| `make format` | Auto-fix lint issues and format the code |
 | `uv run pre-commit run --all-files` | Run every git hook on the whole repository |
 
 ### Git hooks

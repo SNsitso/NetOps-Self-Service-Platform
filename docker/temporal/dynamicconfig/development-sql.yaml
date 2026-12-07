@@ -1,0 +1,7 @@
+# Temporal dynamic config for local development (SQL persistence).
+limit.maxIDLength:
+  - value: 255
+    constraints: {}
+system.forceSearchAttributesCacheRefreshOnRead:
+  - value: true # Dev only: never enable in production
+    constraints: {}

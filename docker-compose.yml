@@ -1,0 +1,103 @@
+# Local development stack.
+# Usage: cp .env.example .env (fill in real values), then `docker compose up -d --wait`.
+#
+# Start-up order (enforced by depends_on conditions):
+#   postgres (healthy) -> temporal-schema (completed) -> temporal (healthy)
+#   -> temporal-create-namespace (completed), temporal-ui
+
+name: netops
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      # Read by docker/postgres/init/01-create-databases.sh
+      NETOPS_DB_PASSWORD: ${NETOPS_DB_PASSWORD:?set NETOPS_DB_PASSWORD in .env}
+      TEMPORAL_DB_PASSWORD: ${TEMPORAL_DB_PASSWORD:?set TEMPORAL_DB_PASSWORD in .env}
+    ports:
+      # Bound to localhost only: not reachable from the rest of the network
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      # Init scripts: bind mount, read-only (config, not data)
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot job: create or upgrade the Temporal schema, then exit 0
+  temporal-schema:
+    image: temporalio/admin-tools:1.32.2
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: temporal
+      SQL_PASSWORD: ${TEMPORAL_DB_PASSWORD:?set TEMPORAL_DB_PASSWORD in .env}
+    volumes:
+      - ./docker/temporal/scripts:/scripts:ro
+    entrypoint: ["/bin/sh", "/scripts/setup-schema.sh"]
+    restart: "no"
+
+  temporal:
+    image: temporalio/server:1.32.2
+    restart: unless-stopped
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
+    environment:
+      DB: postgres12
+      DB_PORT: 5432
+      POSTGRES_SEEDS: postgres
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?set TEMPORAL_DB_PASSWORD in .env}
+      BIND_ON_IP: 0.0.0.0
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+    ports:
+      # gRPC frontend: used by the API (start workflows) and the worker (poll tasks)
+      - "127.0.0.1:7233:7233"
+    volumes:
+      - ./docker/temporal/dynamicconfig:/etc/temporal/config/dynamicconfig:ro
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 30
+
+  # One-shot job: register the namespace used by our workflows, then exit 0
+  temporal-create-namespace:
+    image: temporalio/admin-tools:1.32.2
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+      DEFAULT_NAMESPACE: default
+      NAMESPACE_RETENTION: 7d
+    volumes:
+      - ./docker/temporal/scripts:/scripts:ro
+    entrypoint: ["/bin/sh", "/scripts/create-namespace.sh"]
+    restart: "no"
+
+  temporal-ui:
+    image: temporalio/ui:2.59.0
+    restart: unless-stopped
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      # Service name on the compose network, not localhost
+      TEMPORAL_ADDRESS: temporal:7233
+    ports:
+      # Container listens on 8080; host 8080 is taken (Jenkins), so expose 8233
+      - "127.0.0.1:8233:8080"
+
+volumes:
+  postgres-data:
