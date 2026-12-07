@@ -1,0 +1,64 @@
+# Continuous Integration: runs on every pull request and on every push to main.
+# Third-party actions are pinned to a full commit SHA (immutable); Dependabot bumps them.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Least privilege for the GITHUB_TOKEN: read the code, nothing else.
+# A job that needs more must ask for it explicitly.
+permissions:
+  contents: read
+
+# One run per branch / PR: a new push cancels the run still in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Lint, type-check and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Do not leave the GITHUB_TOKEN in .git/config for later steps
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # Same uv as local development (reproducible), cache keyed on uv.lock
+          version: "0.13.13"
+          enable-cache: true
+
+      - name: Install dependencies (fails if uv.lock is out of date)
+        run: uv sync --locked
+
+      - name: Lint, format check, type check and tests
+        run: make check
+
+  secrets:
+    name: Secret scanning (full git history)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Default is 1 (last commit only): a secret removed later would be missed
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Same gitleaks version as the pre-commit hook (keep both in sync), official image:
+      # no third-party action, no token needed.
+      - name: Scan every commit with gitleaks
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)"
+          -v "${{ github.workspace }}:/repo:ro"
+          ghcr.io/gitleaks/gitleaks:v8.30.0
+          git /repo --redact --no-banner --verbose
