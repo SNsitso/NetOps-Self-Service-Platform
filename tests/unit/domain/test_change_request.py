@@ -15,6 +15,7 @@ from netops.domain.errors import (
 )
 from netops.domain.firewall.rule import Direction, FirewallRule
 from netops.domain.shared.network import Cidr, PortRange, Protocol
+from netops.domain.shared.policy import Violation
 
 S = ChangeRequestStatus
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
@@ -160,10 +161,11 @@ class TestRulesOnApproval:
 class TestValidation:
     def test_invalid_request_keeps_its_violations(self) -> None:
         cr = submit()
-        cr.invalidate(["FW-001: world-open ingress"], at=T0)
+        violation = Violation("FW-001", "world-open ingress")
+        cr.invalidate([violation], at=T0)
 
         assert cr.status is S.INVALID
-        assert cr.violations == ("FW-001: world-open ingress",)
+        assert cr.violations == (violation,)
 
     def test_invalidate_requires_at_least_one_violation(self) -> None:
         cr = submit()
