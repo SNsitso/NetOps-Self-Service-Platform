@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars (git-ignored) and adapt to what the sandbox allows.
+region             = "us-east-1"
+availability_zones = ["us-east-1a", "us-east-1b"]

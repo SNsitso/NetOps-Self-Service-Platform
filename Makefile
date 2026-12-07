@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration record-histories lint format check
+.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration record-histories lint format check tf-fmt tf-validate tf-test tf-check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -62,4 +62,29 @@ format: ## Auto-fix lint issues and format the code
 	uv run ruff check --fix .
 	uv run ruff format .
 
-check: lint test ## Everything CI runs: lint + tests
+check: lint test ## Python: lint + tests (Terraform: make tf-check)
+
+## --- Terraform (no cloud account needed: tests use a simulated AWS provider) ---
+TF_DIRS := $(wildcard infra/terraform/modules/*) $(wildcard infra/terraform/envs/*)
+TF_MODULES := $(wildcard infra/terraform/modules/*)
+# Download the AWS provider once for every directory
+export TF_PLUGIN_CACHE_DIR ?= $(HOME)/.terraform.d/plugin-cache
+
+tf-fmt: ## Check Terraform formatting (fix with: terraform fmt -recursive infra/terraform)
+	terraform fmt -check -recursive -diff infra/terraform
+
+tf-validate: ## Validate every Terraform module and environment
+	@mkdir -p "$$TF_PLUGIN_CACHE_DIR"
+	@set -e; for dir in $(TF_DIRS); do \
+		echo "== $$dir"; \
+		terraform -chdir=$$dir init -backend=false -input=false >/dev/null; \
+		terraform -chdir=$$dir validate -no-color; \
+	done
+
+tf-test: tf-validate ## Run the Terraform module tests (terraform test, simulated AWS)
+	@set -e; for dir in $(TF_MODULES); do \
+		echo "== $$dir"; \
+		terraform -chdir=$$dir test -no-color; \
+	done
+
+tf-check: tf-fmt tf-test ## Everything CI runs on Terraform
