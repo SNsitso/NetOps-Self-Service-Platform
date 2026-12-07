@@ -39,6 +39,13 @@ jobs:
       - name: Install dependencies (fails if uv.lock is out of date)
         run: uv sync --locked
 
+      # The integration tests validate the generated workspaces with the real binary
+      - name: Install Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.14.9"
+          terraform_wrapper: false
+
       - name: Lint, format check, type check and tests
         run: make check
 

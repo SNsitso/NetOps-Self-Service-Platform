@@ -75,6 +75,7 @@ Outcomes other than approval end the workflow early:
 | Event | Status | How |
 | --- | --- | --- |
 | Rejected or cancelled by a person | `rejected` / `cancelled` | Recorded by the API, then signalled; the workflow ends without touching the network |
+| The network refuses to plan the change | `rejected` (by `system`) | A permanent plan error (resource already exists, name not managed by the platform) or 5 failed attempts: `refuse_change` records the reason, the requester is notified, nothing is applied |
 | Nobody decides in time | `expired` | The deadline passes; `expire_if_undecided` expires the change only if it is still `planned` (an approval that won the race stands) |
 | Apply or verification fails | `rolled_back` | Compensation: the previous state is restored (Saga pattern) |
 | Rollback fails too | `rollback_failed` | The workflow ends and alerts: a person must step in (runbook) |
@@ -104,7 +105,8 @@ timeout even if the first attempt succeeded, so each one checks the current stat
 
 | Activity | Side effect | Retries | Non-retryable |
 | --- | --- | --- | --- |
-| `plan_change` | `terraform plan`, status `planned` | 5 attempts, backoff from 2 s | domain errors (invalid transition) |
+| `plan_change` | `terraform plan`, status `planned` | 5 attempts, backoff from 2 s | domain errors, provisioning errors |
+| `refuse_change` | after a failed plan: status `rejected`, actor `system`, with the cause | unlimited | domain errors |
 | `resolve_decision` | reads the decision recorded by the API | unlimited, backoff capped at 1 min | domain errors |
 | `expire_if_undecided` | at the deadline: expires the change if it is still `planned`, otherwise returns the decision | unlimited, backoff capped at 1 min | domain errors |
 | `apply_change` | status `applying`, `terraform apply` | 3 attempts (apply converges, but a failing provider should not be hammered) | domain errors, provisioning errors |
@@ -129,7 +131,7 @@ The activities translate errors for Temporal, because only they know what an err
 
 ### Simulating failures
 
-Until the Terraform adapter exists, the fake network can simulate failures. Put one of these
+With the default fake provisioner (`NETOPS_PROVISIONER=fake`), the fake network can simulate failures. Put one of these
 markers in the justification of a change request to watch retries and compensation in the
 Temporal UI: `[simulate:flaky-apply]` (two throttled attempts, then success),
 `[simulate:apply-failure]`, `[simulate:verify-failure]`, `[simulate:rollback-failure]`.
@@ -175,8 +177,12 @@ started before the patch is still running, the guard can be replaced by
 The workflow drives the application layer through two new ports, so the Temporal code never
 imports the database or Terraform directly (enforced by import-linter):
 
-- `NetworkProvisioner`: `plan`, `apply`, `verify`, `rollback`. A fake implementation is used
-  until the Terraform adapter exists; the workflow does not change when it arrives.
+- `NetworkProvisioner`: `plan`, `apply`, `verify`, `rollback`. Two adapters, chosen by
+  `NETOPS_PROVISIONER`: `fake` (in memory, default) and `terraform`, which runs Terraform in an
+  isolated workspace per call ([ADR-0010](adr/0010-terraform-runs-in-isolated-workspaces.md)):
+  the plan ends with a fingerprint, the apply refuses a network that changed since the
+  approval, verification is a plan that must show no change, rollback destroys or re-creates
+  the resource. The workflow code is the same for both.
 - `ChangeOrchestrator`: used by the API to start the workflow of a validated change, to
   signal decisions and to query progress. Implemented with the Temporal client
   (`infrastructure/temporal.py`), which knows the workflow only by its name: the API process

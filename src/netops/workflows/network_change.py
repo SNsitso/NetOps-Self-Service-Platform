@@ -21,7 +21,7 @@ with workflow.unsafe.imports_passed_through():
         WORKFLOW_TYPE,
     )
     from netops.application.orchestration import workflow_id as workflow_id
-    from netops.workflows.activities import ChangeActivities, RollbackRequest
+    from netops.workflows.activities import ChangeActivities, RefusalRequest, RollbackRequest
 
 TASK_QUEUE = "network-changes"
 DEFAULT_APPROVAL_TIMEOUT = timedelta(hours=72)
@@ -73,12 +73,27 @@ class NetworkChangeWorkflow:
     async def run(self, change: NetworkChangeInput) -> str:
         cr_id = change.change_request_id
 
-        await workflow.execute_activity_method(
-            ChangeActivities.plan_change,
-            cr_id,
-            start_to_close_timeout=TERRAFORM_STEP,
-            retry_policy=PLAN_RETRY,
-        )
+        try:
+            await workflow.execute_activity_method(
+                ChangeActivities.plan_change,
+                cr_id,
+                start_to_close_timeout=TERRAFORM_STEP,
+                retry_policy=PLAN_RETRY,
+            )
+        except ActivityError as failure:
+            # The network refuses the change (unknown resource, provider error after every
+            # retry): nothing was touched, the platform rejects it and tells the requester.
+            await workflow.execute_activity_method(
+                ChangeActivities.refuse_change,
+                RefusalRequest(
+                    cr_id, f"The network refused to plan this change: {_cause(failure)}"
+                ),
+                start_to_close_timeout=DATABASE_STEP,
+                retry_policy=DATABASE_RETRY,
+            )
+            await self._notify(cr_id)
+            self._stage = Stage.DONE
+            return "rejected"
 
         decision = await self._wait_for_decision(
             cr_id, timedelta(seconds=change.approval_timeout_seconds)

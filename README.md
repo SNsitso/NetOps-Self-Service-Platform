@@ -293,6 +293,7 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 | [0007](docs/adr/0007-portal-sessions-with-api-key-cookie.md) | Portal sign-in with the personal API key in a hardened cookie |
 | [0008](docs/adr/0008-terraform-tested-without-a-cloud-emulator.md) | Terraform is tested with simulated providers; real applies only in a sandbox |
 | [0009](docs/adr/0009-foundation-and-change-terraform-modules.md) | Foundation modules owned by the platform, one small module per kind of change |
+| [0010](docs/adr/0010-terraform-runs-in-isolated-workspaces.md) | Each change runs in an isolated Terraform workspace with one state per managed resource |
 
 ---
 
@@ -360,7 +361,7 @@ The network that change requests modify is described with Terraform, in two laye
 | Layer | Modules | Applied by | Changes |
 | --- | --- | --- | --- |
 | **Foundation** | `vpc`, `security_groups`, `dns_zone`, `alb` composed in `envs/<env>` | The platform team, through pull requests | Rarely |
-| **Changes** | `firewall_rule`, `dns_record`, `lb_backend` | The workflow, one state per change request (step 3.2) | Every approved request |
+| **Changes** | `firewall_rule`, `dns_record`, `lb_backend` | The workflow, one state per managed resource ([ADR-0010](docs/adr/0010-terraform-runs-in-isolated-workspaces.md)) | Every approved request |
 
 ```
 infra/terraform/
@@ -394,13 +395,44 @@ every module has `terraform test` files run against a simulated AWS provider.
 make tf-check     # format, validate every module and environment, run the module tests
 ```
 
-**Cost of the sandbox foundation** while it exists: application load balancer about 16 USD per
-month plus traffic, Route 53 private zone 0.50 USD per month; VPC, subnets and security groups
-are free and there is no NAT gateway. Nothing is applied by the tests. After any real apply:
+### How the worker runs Terraform
+
+With `NETOPS_PROVISIONER=terraform`, the workflow activities call a Terraform provisioner
+([ADR-0010](docs/adr/0010-terraform-runs-in-isolated-workspaces.md)); the default `fake`
+provisioner never leaves the machine.
+
+| Activity | What Terraform does |
+| --- | --- |
+| Plan | `init` + `plan -detailed-exitcode` in a fresh workspace; "no change" is refused (already done, or not managed by the platform); the text shown to the approver ends with a plan fingerprint |
+| Apply | Plans again: same fingerprint, then `apply` of that plan; no change, then nothing to do (retry); other fingerprint, then the change fails |
+| Verify | A new plan must show no change |
+| Rollback | `destroy` of what was created, or re-creation of what was deleted |
+
+- **Isolated workspace** per run: `main.tf.json` + `terraform.tfvars.json`, built as data (no
+  templating, request values are only variables), deleted after the run.
+- **One state per managed resource** (`changes/<kind>/<hash>.tfstate`), shared by the request
+  that creates it and the one that deletes it.
+- **Errors classified**: timeouts and throttling are retried by Temporal; invalid input and
+  expired credentials fail at once ("refresh them and restart the worker").
+- **Least exposure**: the subprocess only sees `PATH`, `HOME`, proxies, `AWS_*` and `TF_*`.
+
+### Sandbox
 
 ```bash
-terraform -chdir=infra/terraform/envs/sandbox destroy
+cp infra/terraform/envs/sandbox/terraform.tfvars.example infra/terraform/envs/sandbox/terraform.tfvars
+export AWS_REGION=us-east-1   # plus the sandbox credentials (AWS_ACCESS_KEY_ID, ...)
+make sandbox-up               # state bucket (S3, versioned, encrypted, native locking) + foundation
+make sandbox-down             # destroys the foundation, every change state and the bucket
 ```
+
+`scripts/bootstrap-backend.sh` creates the state bucket and a git-ignored `backend.tf`; it is
+idempotent, so it can run again at the start of every sandbox session.
+
+**Cost of the sandbox foundation** while it exists: application load balancer about 16 USD per
+month plus traffic and its public IPv4 addresses, Route 53 private zone 0.50 USD per month,
+state bucket a few cents; VPC, subnets and security groups are free and there is no NAT
+gateway. Nothing is applied by the tests. Always finish a session with `make sandbox-down`
+(or `terraform -chdir=infra/terraform/envs/sandbox destroy`).
 
 ---
 
@@ -584,6 +616,7 @@ Every `git commit` runs, on staged files:
 | Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path (approval, expiry, retries, rollback) with stand-in activities and with the real use cases; **replay** of recorded histories to catch non-deterministic changes; survival of a worker loss | milliseconds |
 | API to workflow | `tests/workflows/test_api_to_workflow.py` | An HTTP request goes through the real Temporal client adapter, a worker and the real activities, until the change is completed on the (fake) network | seconds |
 | Terraform | `infra/terraform/modules/*/tests/` | Each module builds what is asked and refuses malformed input, against a simulated AWS provider | seconds |
+| Terraform runner | `tests/unit/infrastructure/test_terraform_provisioner.py`, `tests/integration/test_terraform_workspace.py` | Plan, apply, verify and rollback against a scripted Terraform (fingerprints, idempotent retries, error sorting, no secret leaked to the subprocess); the generated workspace is validated by the real `terraform` binary | seconds |
 | Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
 | Integration | `tests/integration/` | Real PostgreSQL 17 started by [testcontainers](https://testcontainers.com/): migrations, SQL, optimistic locking, the unique index behind `CHG-001`, the full HTTP stack wired like production | seconds |
 
@@ -599,7 +632,7 @@ Every pull request (and every push to `main`) runs [`.github/workflows/ci.yml`](
 
 | Job | What it does |
 | --- | --- |
-| **Lint, type-check and tests** | `uv sync --locked` (fails if `uv.lock` is out of date), then `make check`: the exact command developers run locally, including the integration tests against a throw-away PostgreSQL (Docker is available on the runner) |
+| **Lint, type-check and tests** | `uv sync --locked` (fails if `uv.lock` is out of date), then `make check`: the exact command developers run locally, including the integration tests against a throw-away PostgreSQL (Docker is available on the runner) and the generated Terraform workspaces (Terraform is installed in the job) |
 | **Terraform format, validate and tests** | `make tf-check`: `terraform fmt`, `validate` of every module and environment, and the module tests against a simulated AWS provider. No cloud credentials in CI |
 | **Secret scanning (full git history)** | gitleaks on **every commit**, not only the latest one: a secret committed then deleted is still caught |
 

@@ -69,6 +69,26 @@ def test_plan_stores_the_plan_for_the_approver(
     assert "Plan: 1 to add" in plan
 
 
+def test_a_change_the_network_cannot_plan_is_rejected_by_the_system(
+    execution: ChangeExecutionService, requests: ChangeRequestService, cr: ChangeRequest
+) -> None:
+    execution.refuse_plan(cr.id, reason="The network refused to plan this change: no such group")
+    execution.refuse_plan(cr.id, reason="again")  # a retry of the activity changes nothing
+
+    stored = requests.get(cr.id)
+    assert stored.status is S.REJECTED
+    assert stored.history[-1].actor == "system"
+    assert stored.history[-1].reason == "The network refused to plan this change: no such group"
+
+
+def test_a_cancelled_change_is_not_refused(
+    execution: ChangeExecutionService, requests: ChangeRequestService, cr: ChangeRequest
+) -> None:
+    requests.cancel(ALICE, cr.id, reason="Not needed")
+    execution.refuse_plan(cr.id, reason="The network refused to plan this change: boom")
+    assert requests.get(cr.id).status is S.CANCELLED
+
+
 def test_the_decision_comes_from_the_database(
     execution: ChangeExecutionService, requests: ChangeRequestService, cr: ChangeRequest
 ) -> None:

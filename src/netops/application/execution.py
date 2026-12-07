@@ -49,6 +49,16 @@ class ChangeExecutionService:
         )
         return plan
 
+    def refuse_plan(self, change_request_id: UUID, *, reason: str) -> None:
+        """The network refused to plan the change: the platform rejects it (actor: system)."""
+        if self._read(change_request_id).status is S.CANCELLED:
+            return  # cancelled while the plan was failing: the person's decision stands
+        self._update(
+            change_request_id,
+            lambda cr: cr.refuse_plan(reason=reason, at=self._clock.now()),
+            unless=S.REJECTED,
+        )
+
     def decision(self, change_request_id: UUID) -> ChangeRequestStatus:
         """The decision recorded by the API (ADR-0006): the database is the source of truth."""
         return self._read(change_request_id).status

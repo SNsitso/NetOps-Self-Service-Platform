@@ -1,6 +1,6 @@
 # ADR-0009: Foundation modules owned by the platform, one small module per kind of change
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0010](0010-terraform-runs-in-isolated-workspaces.md) (state granularity)
 - **Date:** 2026-12-07
 - **Deciders:** Serge Sitsofe
 

@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration record-histories lint format check tf-fmt tf-validate tf-test tf-check
+.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration record-histories lint format check tf-fmt tf-validate tf-test tf-check sandbox-up sandbox-down
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -88,3 +88,21 @@ tf-test: tf-validate ## Run the Terraform module tests (terraform test, simulate
 	done
 
 tf-check: tf-fmt tf-test ## Everything CI runs on Terraform
+
+## --- Sandbox (REAL AWS resources: they cost money while they exist) ---
+SANDBOX_DIR := infra/terraform/envs/sandbox
+
+sandbox-up: ## Create the state bucket and the sandbox network (PAID: run sandbox-down after)
+	@[ -f $(SANDBOX_DIR)/terraform.tfvars ] || { echo "Copy $(SANDBOX_DIR)/terraform.tfvars.example to terraform.tfvars and adapt it first."; exit 1; }
+	@echo "This creates REAL AWS resources (load balancer and its public IPs: about 0.8 USD a day)."
+	@echo "Check the sandbox allowed regions and services, and keep 'make sandbox-down' in mind."
+	@read -p "Continue? [y/N] " ans && [ "$$ans" = y ]
+	scripts/bootstrap-backend.sh create
+	terraform -chdir=$(SANDBOX_DIR) init -input=false -reconfigure
+	terraform -chdir=$(SANDBOX_DIR) apply -input=false
+
+sandbox-down: ## Destroy the sandbox network, every change it carries and the state bucket
+	@read -p "Destroy EVERY sandbox resource and its Terraform states? [y/N] " ans && [ "$$ans" = y ]
+	terraform -chdir=$(SANDBOX_DIR) init -input=false -reconfigure
+	terraform -chdir=$(SANDBOX_DIR) destroy -input=false -auto-approve
+	FORCE=1 scripts/bootstrap-backend.sh destroy

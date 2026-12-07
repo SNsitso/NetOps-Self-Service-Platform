@@ -23,4 +23,5 @@ context, the options considered, the choice made and its consequences, both posi
 | [0006](0006-database-first-human-decisions.md) | Human decisions are recorded in the database first, then signalled to the workflow | Accepted |
 | [0007](0007-portal-sessions-with-api-key-cookie.md) | Portal sign-in with the personal API key in a hardened cookie | Accepted |
 | [0008](0008-terraform-tested-without-a-cloud-emulator.md) | Terraform is tested with simulated providers; real applies only in a sandbox | Accepted |
-| [0009](0009-foundation-and-change-terraform-modules.md) | Foundation modules owned by the platform, one small module per kind of change | Accepted |
+| [0009](0009-foundation-and-change-terraform-modules.md) | Foundation modules owned by the platform, one small module per kind of change | Accepted, amended by 0010 |
+| [0010](0010-terraform-runs-in-isolated-workspaces.md) | Each change runs in an isolated Terraform workspace with one state per managed resource | Accepted |

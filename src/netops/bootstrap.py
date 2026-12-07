@@ -20,12 +20,24 @@ from netops.application.orchestration import ChangeOrchestrator
 from netops.application.ports import NetworkProvisioner
 from netops.domain.change_request.policy import ChangePolicy
 from netops.infrastructure.clock import SystemClock
-from netops.infrastructure.config import ApiSettings, DatabaseSettings, TemporalSettings
+from netops.infrastructure.config import (
+    ApiSettings,
+    DatabaseSettings,
+    ProvisionerSettings,
+    TemporalSettings,
+    TerraformSettings,
+)
 from netops.infrastructure.db.api_key_store import SqlApiKeyStore
 from netops.infrastructure.db.engine import database_is_ready, make_engine, make_session_factory
 from netops.infrastructure.db.unit_of_work import SqlUnitOfWork
 from netops.infrastructure.notifications import LoggingNotifier
 from netops.infrastructure.provisioning.fake import FakeNetworkProvisioner
+from netops.infrastructure.provisioning.terraform import (
+    StateBackend,
+    TerraformNetworkProvisioner,
+    WorkspaceSettings,
+)
+from netops.infrastructure.provisioning.terraform.runner import environment, subprocess_runner
 from netops.infrastructure.temporal import TemporalOrchestrator
 
 
@@ -66,14 +78,40 @@ def build_change_request_service(
     )
 
 
+def build_provisioner(
+    choice: ProvisionerSettings | None = None, terraform: TerraformSettings | None = None
+) -> NetworkProvisioner:
+    if (choice or ProvisionerSettings()).provisioner == "fake":
+        return FakeNetworkProvisioner()
+    tf = terraform or TerraformSettings()
+    tf.plugin_cache_dir.mkdir(parents=True, exist_ok=True)
+    settings = WorkspaceSettings(
+        modules_dir=tf.modules_dir,
+        lock_file=tf.lock_file,
+        aws_region=tf.aws_region,
+        state=StateBackend(
+            bucket=tf.state_bucket,
+            region=tf.state_region or tf.aws_region,
+            local_dir=tf.state_dir,
+            foundation_key=tf.foundation_state_key,
+            foundation_local_path=tf.foundation_state_path,
+        ),
+    )
+    run = subprocess_runner(
+        tf.binary,
+        timeout_seconds=tf.timeout_seconds,
+        env=environment(plugin_cache=tf.plugin_cache_dir),  # read once: restart after rotation
+    )
+    return TerraformNetworkProvisioner(settings, run, work_dir=tf.work_dir)
+
+
 def build_execution_service(
     db: Database, provisioner: NetworkProvisioner | None = None
 ) -> ChangeExecutionService:
-    # Fake network until the Terraform adapter exists (phase 3).
     return ChangeExecutionService(
         uow=lambda: SqlUnitOfWork(db.sessions),
         clock=SystemClock(),
-        provisioner=provisioner or FakeNetworkProvisioner(),
+        provisioner=provisioner or build_provisioner(),
         notifier=LoggingNotifier(),
     )
 
