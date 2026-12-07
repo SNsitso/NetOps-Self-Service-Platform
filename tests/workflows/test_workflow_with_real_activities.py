@@ -19,14 +19,23 @@ from netops.workflows.network_change import (
     NetworkChangeWorkflow,
     workflow_id,
 )
-from tests.fakes import ALICE, BOB, FixedClock, InMemoryUnitOfWork, RecordingNotifier
+from tests.fakes import (
+    ALICE,
+    BOB,
+    FakeOrchestrator,
+    FixedClock,
+    InMemoryUnitOfWork,
+    RecordingNotifier,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 
 async def test_full_change_from_submission_to_completion(env: WorkflowEnvironment) -> None:
     uow, clock, network = InMemoryUnitOfWork(), FixedClock(), FakeNetworkProvisioner()
-    requests = ChangeRequestService(uow=uow, clock=clock, policy=ChangePolicy())
+    requests = ChangeRequestService(
+        uow=uow, clock=clock, policy=ChangePolicy(), orchestrator=FakeOrchestrator()
+    )
     execution = ChangeExecutionService(
         uow=uow, clock=clock, provisioner=network, notifier=RecordingNotifier()
     )
@@ -94,7 +103,9 @@ async def test_failures_end_to_end(
 ) -> None:
     uow, clock, network = InMemoryUnitOfWork(), FixedClock(), FakeNetworkProvisioner()
     notifier = RecordingNotifier()
-    requests = ChangeRequestService(uow=uow, clock=clock, policy=ChangePolicy())
+    requests = ChangeRequestService(
+        uow=uow, clock=clock, policy=ChangePolicy(), orchestrator=FakeOrchestrator()
+    )
     execution = ChangeExecutionService(uow=uow, clock=clock, provisioner=network, notifier=notifier)
     record = DnsRecord(
         zone="internal.example.com", name="api", type=DnsRecordType.A, value="10.20.0.11"

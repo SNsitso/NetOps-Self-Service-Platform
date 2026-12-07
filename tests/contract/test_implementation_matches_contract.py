@@ -9,7 +9,7 @@ import yaml
 from netops.api.app import create_app
 from netops.application.change_requests import ChangeRequestService
 from netops.domain.change_request.policy import ChangePolicy
-from tests.fakes import FakeAuthenticator, FixedClock, InMemoryUnitOfWork
+from tests.fakes import FakeAuthenticator, FakeOrchestrator, FixedClock, InMemoryUnitOfWork
 
 CONTRACT = Path(__file__).parents[2] / "docs" / "api" / "openapi.yaml"
 HTTP_METHODS = {"get", "post", "put", "patch", "delete"}
@@ -32,7 +32,10 @@ def contract() -> dict[tuple[str, str], dict[str, Any]]:
 @pytest.fixture(scope="module")
 def implemented() -> dict[tuple[str, str], dict[str, Any]]:
     service = ChangeRequestService(
-        uow=InMemoryUnitOfWork(), clock=FixedClock(), policy=ChangePolicy()
+        uow=InMemoryUnitOfWork(),
+        clock=FixedClock(),
+        policy=ChangePolicy(),
+        orchestrator=FakeOrchestrator(),
     )
     app = create_app(service=service, authenticator=FakeAuthenticator(), readiness=lambda: True)
     return operations(app.openapi())

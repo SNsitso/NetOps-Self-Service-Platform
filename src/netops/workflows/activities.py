@@ -68,8 +68,8 @@ class ChangeActivities:
 
     @activity.defn(name="apply_change")
     @_sorted_errors
-    def apply_change(self, change_request_id: str) -> None:
-        self._execution.apply(UUID(change_request_id))
+    def apply_change(self, change_request_id: str) -> bool:
+        return self._execution.apply(UUID(change_request_id))
 
     @activity.defn(name="verify_change")
     @_sorted_errors

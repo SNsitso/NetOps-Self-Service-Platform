@@ -15,15 +15,16 @@ from temporalio.common import RetryPolicy
 from temporalio.exceptions import ActivityError, FailureError
 
 with workflow.unsafe.imports_passed_through():
+    from netops.application.orchestration import (
+        DECISION_SIGNAL,
+        PROGRESS_QUERY,
+        WORKFLOW_TYPE,
+    )
+    from netops.application.orchestration import workflow_id as workflow_id
     from netops.workflows.activities import ChangeActivities, RollbackRequest
 
 TASK_QUEUE = "network-changes"
 DEFAULT_APPROVAL_TIMEOUT = timedelta(hours=72)
-
-
-def workflow_id(change_request_id: str) -> str:
-    """One workflow per change request: starting it twice is impossible."""
-    return f"change-request-{change_request_id}"
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,7 @@ ROLLBACK_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_atte
 NOTIFY_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=3)
 
 
-@workflow.defn
+@workflow.defn(name=WORKFLOW_TYPE)
 class NetworkChangeWorkflow:
     def __init__(self) -> None:
         self._stage = Stage.PLANNING
@@ -92,12 +93,16 @@ class NetworkChangeWorkflow:
         """Apply and verify; on failure, compensate with a rollback (Saga pattern)."""
         try:
             self._stage = Stage.APPLYING
-            await workflow.execute_activity_method(
+            applied = await workflow.execute_activity_method(
                 ChangeActivities.apply_change,
                 cr_id,
                 start_to_close_timeout=TERRAFORM_STEP,
                 retry_policy=APPLY_RETRY,
             )
+            # Added after the first release: workflows started before it recorded an
+            # apply that returned nothing, and must replay the old path (docs/workflows.md).
+            if workflow.patched("skip-apply-when-cancelled") and applied is False:
+                return "cancelled"  # cancelled between the approval and the apply
             self._stage = Stage.VERIFYING
             await workflow.execute_activity_method(
                 ChangeActivities.verify_change,
@@ -175,12 +180,12 @@ class NetworkChangeWorkflow:
             )
         return decision
 
-    @workflow.signal
+    @workflow.signal(name=DECISION_SIGNAL)
     def decision_recorded(self) -> None:
         """An approver decided (ADR-0006): wake up and read the decision from the database."""
         self._decision_recorded = True
 
-    @workflow.query
+    @workflow.query(name=PROGRESS_QUERY)
     def progress(self) -> Progress:
         return Progress(stage=self._stage.value, approval_deadline=self._deadline)
 

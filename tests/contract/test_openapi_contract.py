@@ -123,6 +123,13 @@ def test_enums_match_the_domain(
     assert schema["enum"] == [member.value for member in domain_enum]
 
 
+def test_workflow_stages_match_the_workflow(spec: dict[str, Any]) -> None:
+    from netops.workflows.network_change import Stage
+
+    stages = spec["components"]["schemas"]["WorkflowProgress"]["properties"]["stage"]["enum"]
+    assert stages == [stage.value for stage in Stage]
+
+
 def test_target_kinds_match_the_domain(spec: dict[str, Any]) -> None:
     schemas = spec["components"]["schemas"]
     domain_kinds = [FirewallRule.KIND, DnsRecord.KIND, LbBackend.KIND]

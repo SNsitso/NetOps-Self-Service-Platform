@@ -27,3 +27,7 @@ class ProvisioningError(ApplicationError):
     def __init__(self, message: str, *, transient: bool = False) -> None:
         super().__init__(message)
         self.transient = transient
+
+
+class UnavailableError(ApplicationError):
+    """A dependency needed for this request (e.g. the workflow engine) cannot be reached."""

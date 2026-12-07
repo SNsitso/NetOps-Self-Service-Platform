@@ -176,6 +176,7 @@ class ChangeRequestOut(BaseModel):
     requester: str
     approver: str | None
     violations: list[ViolationOut]
+    plan: str | None
     created_at: datetime
     updated_at: datetime
     history: list[StatusChangeOut]
@@ -192,10 +193,16 @@ class ChangeRequestOut(BaseModel):
             requester=cr.requester,
             approver=cr.approver,
             violations=[ViolationOut.from_domain(v) for v in cr.violations],
+            plan=cr.plan,
             created_at=cr.created_at,
             updated_at=cr.updated_at,
             history=[StatusChangeOut.from_domain(h) for h in cr.history],
         )
+
+
+class WorkflowProgressOut(BaseModel):
+    stage: Literal["planning", "awaiting_decision", "applying", "verifying", "rolling_back", "done"]
+    approval_deadline: datetime | None
 
 
 class ChangeRequestPage(BaseModel):

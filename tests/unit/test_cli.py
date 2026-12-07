@@ -57,3 +57,25 @@ def test_errors_exit_with_status_1(
 def test_unknown_roles_are_refused_by_the_parser(service: ApiKeyService) -> None:
     with pytest.raises(SystemExit):
         run(service, "api-key", "create", "--owner", "alice", "--role", "admin")
+
+
+def test_resume_starts_missing_workflows(capsys: pytest.CaptureFixture[str]) -> None:
+    from netops.application.change_requests import ChangeRequestService
+    from netops.domain.change_request.policy import ChangePolicy
+    from tests.fakes import FakeOrchestrator, InMemoryUnitOfWork
+
+    orchestrator = FakeOrchestrator()
+    service = ChangeRequestService(
+        uow=InMemoryUnitOfWork(),
+        clock=FixedClock(),
+        policy=ChangePolicy(),
+        orchestrator=orchestrator,
+    )
+    assert main(["change-requests", "resume"], change_requests_factory=lambda: service) == 0
+    assert "0 workflow(s)" in capsys.readouterr().err
+
+    orchestrator.down = True
+    from netops.application.errors import UnavailableError
+
+    service.resume_pending = lambda: (_ for _ in ()).throw(UnavailableError("down"))  # type: ignore[method-assign]
+    assert main(["change-requests", "resume"], change_requests_factory=lambda: service) == 1

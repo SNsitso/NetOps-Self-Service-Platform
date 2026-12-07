@@ -38,3 +38,4 @@ class TemporalSettings(BaseSettings):
     namespace: str = "default"
     task_queue: str = "network-changes"
     activity_threads: int = 10
+    approval_timeout_hours: int = 72

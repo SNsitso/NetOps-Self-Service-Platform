@@ -46,6 +46,7 @@ class FakeActivities:
         self.behaviours = behaviours
         self.expired_at: datetime | None = None
         self.rollback_reason: str | None = None
+        self.applied = True
 
     def _run(self, name: str) -> None:
         self.calls.append(name)
@@ -73,8 +74,9 @@ class FakeActivities:
             return self.at_deadline
 
         @activity.defn(name="apply_change")
-        async def apply_change(cr_id: str) -> None:
+        async def apply_change(cr_id: str) -> bool:
             self._run("apply")
+            return self.applied
 
         @activity.defn(name="verify_change")
         async def verify_change(cr_id: str) -> None:
@@ -307,3 +309,11 @@ class TestFailuresAndCompensation:
 
         assert await run_approved(env, fake) == "completed"
         assert fake.attempts["notify"] == 3
+
+
+async def test_a_change_cancelled_after_approval_is_not_applied(env: WorkflowEnvironment) -> None:
+    fake = FakeActivities(decisions=["approved"])
+    fake.applied = False  # the apply step found the change cancelled
+
+    assert await run_approved(env, fake) == "cancelled"
+    assert "verify" not in fake.calls and "rollback" not in fake.calls

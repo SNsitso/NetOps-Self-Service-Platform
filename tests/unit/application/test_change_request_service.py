@@ -13,7 +13,17 @@ from netops.domain.change_request.target import ChangeAction
 from netops.domain.errors import InvalidTransitionError, SegregationOfDutiesError
 from netops.domain.firewall.rule import Direction, FirewallRule
 from netops.domain.shared.network import Cidr, PortRange, Protocol
-from tests.fakes import ALICE, BOB, CAROL, NOBODY, PLAN, T0, FixedClock, InMemoryUnitOfWork
+from tests.fakes import (
+    ALICE,
+    BOB,
+    CAROL,
+    NOBODY,
+    PLAN,
+    T0,
+    FakeOrchestrator,
+    FixedClock,
+    InMemoryUnitOfWork,
+)
 
 S = ChangeRequestStatus
 
@@ -40,7 +50,9 @@ def clock() -> FixedClock:
 
 @pytest.fixture
 def service(uow: InMemoryUnitOfWork, clock: FixedClock) -> ChangeRequestService:
-    return ChangeRequestService(uow=uow, clock=clock, policy=ChangePolicy())
+    return ChangeRequestService(
+        uow=uow, clock=clock, policy=ChangePolicy(), orchestrator=FakeOrchestrator()
+    )
 
 
 def submit(service: ChangeRequestService, target: FirewallRule | None = None) -> ChangeRequest:

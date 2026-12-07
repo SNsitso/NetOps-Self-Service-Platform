@@ -150,6 +150,26 @@ recorded histories to detect non-deterministic changes before they reach product
 Changing a deployed workflow (adding a step) must keep old histories replayable: new code paths
 are guarded with `workflow.patched("change-id")`.
 
+### Example: `skip-apply-when-cancelled`
+
+Linking the API to the workflow opened a race: a change can be cancelled between the moment the
+workflow reads the approval and the moment `apply_change` runs. `apply_change` now returns
+`False` when the change was cancelled in the meantime, and the workflow ends as `cancelled`
+without touching the network. Older histories recorded `apply_change` returning nothing, so the
+new branch is guarded:
+
+```python
+applied = await workflow.execute_activity(...apply_change...)
+if workflow.patched("skip-apply-when-cancelled") and applied is False:
+    return "cancelled"
+```
+
+On replay of an old history, `patched()` returns `False` and the old path is taken; new
+executions record a marker and take the new path. Both generations of histories are kept in
+`tests/workflows/histories/` (`*-v1.json`, `*-v2.json`) and replayed in CI. Once no workflow
+started before the patch is still running, the guard can be replaced by
+`workflow.deprecate_patch()`, then removed.
+
 ## Ports
 
 The workflow drives the application layer through two new ports, so the Temporal code never
@@ -157,8 +177,17 @@ imports the database or Terraform directly (enforced by import-linter):
 
 - `NetworkProvisioner`: `plan`, `apply`, `verify`, `rollback`. A fake implementation is used
   until the Terraform adapter exists; the workflow does not change when it arrives.
-- `ChangeOrchestrator`: used by the API to start the workflow of a validated change and to
-  signal decisions. Implemented with the Temporal client.
+- `ChangeOrchestrator`: used by the API to start the workflow of a validated change, to
+  signal decisions and to query progress. Implemented with the Temporal client
+  (`infrastructure/temporal.py`), which knows the workflow only by its name: the API process
+  never imports workflow code.
+
+Starting a workflow is idempotent: the workflow id is `change-request-<uuid>` and a second start
+returns the running execution (`USE_EXISTING`) or is refused once it is finished
+(`REJECT_DUPLICATE`). The API never fails because Temporal is down: the change is already in
+the database, a missed signal is caught up at the approval deadline, and
+`netops change-requests resume` starts the workflows that were never started. Only the
+`progress` endpoint, which needs the workflow itself, answers `503`.
 
 ## Testing
 
@@ -171,5 +200,8 @@ imports the database or Terraform directly (enforced by import-linter):
   workflows already running in production fails CI with a `NondeterminismError`. After an
   intended change guarded with `workflow.patched()`, add new recordings with
   `make record-histories` and keep the old ones.
+- **API to workflow test**: an HTTP request goes through the real Temporal client adapter, a
+  worker and the real activities until the change is completed; the adapter reports an
+  unreachable server as unavailable.
 - **Durability test**: the worker running a workflow stops while it waits for approval; a new
   worker rebuilds the state from the history and finishes the change, without planning again.

@@ -1,4 +1,4 @@
-"""Administration command line: `netops api-key create|list|revoke`.
+"""Administration command line: `netops api-key ...` and `netops change-requests resume`.
 
 A driving adapter like the API, wired by the composition root.
 """
@@ -10,7 +10,8 @@ import sys
 from collections.abc import Callable, Sequence
 
 from netops.application.api_keys import ApiKeyService
-from netops.application.errors import NotFoundError
+from netops.application.change_requests import ChangeRequestService
+from netops.application.errors import NotFoundError, UnavailableError
 from netops.application.identity import Role
 from netops.domain.errors import InvalidValueError
 
@@ -34,6 +35,12 @@ def _parser() -> argparse.ArgumentParser:
     actions.add_parser("list", help="list keys (never shows secrets)")
     revoke = actions.add_parser("revoke", help="revoke a key immediately")
     revoke.add_argument("key_id")
+
+    change_requests = commands.add_parser("change-requests", help="operate change requests")
+    cr_actions = change_requests.add_subparsers(dest="action", required=True)
+    cr_actions.add_parser(
+        "resume", help="start the missing workflows of validated changes (safe to re-run)"
+    )
     return parser
 
 
@@ -41,8 +48,11 @@ def main(
     argv: Sequence[str] | None = None,
     *,
     service_factory: Callable[[], ApiKeyService] | None = None,
+    change_requests_factory: Callable[[], ChangeRequestService] | None = None,
 ) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "change-requests":
+        return _change_requests(args, change_requests_factory)
     if service_factory is None:
         from netops.bootstrap import build_api_key_service, connect
 
@@ -75,6 +85,24 @@ def main(
     except (InvalidValueError, NotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _change_requests(
+    args: argparse.Namespace, factory: Callable[[], ChangeRequestService] | None
+) -> int:
+    if factory is None:
+        from netops.bootstrap import build_change_request_service, connect
+
+        def factory() -> ChangeRequestService:
+            return build_change_request_service(connect())
+
+    try:
+        started = factory().resume_pending()
+    except UnavailableError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"{started} workflow(s) started or already running", file=sys.stderr)
     return 0
 
 

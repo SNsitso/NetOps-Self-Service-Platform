@@ -12,12 +12,21 @@ from netops.domain.change_request.target import ChangeAction
 from netops.domain.load_balancer.backend import LbBackend
 from netops.infrastructure.provisioning.fake import FakeNetworkProvisioner
 from netops.workflows.activities import ChangeActivities, RollbackRequest
-from tests.fakes import ALICE, BOB, FixedClock, InMemoryUnitOfWork, RecordingNotifier
+from tests.fakes import (
+    ALICE,
+    BOB,
+    FakeOrchestrator,
+    FixedClock,
+    InMemoryUnitOfWork,
+    RecordingNotifier,
+)
 
 
 def setup(justification: str = "Scale out billing") -> tuple[ChangeActivities, str]:
     uow = InMemoryUnitOfWork()
-    requests = ChangeRequestService(uow=uow, clock=FixedClock(), policy=ChangePolicy())
+    requests = ChangeRequestService(
+        uow=uow, clock=FixedClock(), policy=ChangePolicy(), orchestrator=FakeOrchestrator()
+    )
     execution = ChangeExecutionService(
         uow=uow,
         clock=FixedClock(),

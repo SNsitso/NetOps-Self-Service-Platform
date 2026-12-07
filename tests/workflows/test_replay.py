@@ -36,6 +36,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 HISTORIES = Path(__file__).parent / "histories"
 RECORD = os.environ.get("NETOPS_RECORD_HISTORIES") == "1"
+# Bump when the workflow changes on purpose (with workflow.patched), then record:
+# older recordings stay, because workflows started with older code may still be running.
+VERSION = "v2"
 
 
 async def record_completed(env: WorkflowEnvironment) -> WorkflowHistory:
@@ -77,18 +80,20 @@ RECORDERS = {
 @pytest.mark.parametrize("name", sorted(RECORDERS))
 async def test_record_history(env: WorkflowEnvironment, name: str) -> None:
     history = await RECORDERS[name](env)
-    (HISTORIES / f"{name}.json").write_text(history.to_json())
+    (HISTORIES / f"{name}-{VERSION}.json").write_text(history.to_json() + "\n")
 
 
-def load(name: str) -> WorkflowHistory:
-    path = HISTORIES / f"{name}.json"
-    return WorkflowHistory.from_json(f"recorded-{name}", path.read_text())
+def load(path: Path) -> WorkflowHistory:
+    return WorkflowHistory.from_json(f"recorded-{path.stem}", path.read_text())
 
 
-@pytest.mark.parametrize("name", sorted(RECORDERS))
-async def test_recorded_histories_replay_with_the_current_code(name: str) -> None:
+RECORDINGS = sorted(HISTORIES.glob("*.json"))
+
+
+@pytest.mark.parametrize("path", RECORDINGS, ids=[p.stem for p in RECORDINGS])
+async def test_recorded_histories_replay_with_the_current_code(path: Path) -> None:
     replayer = Replayer(workflows=[NetworkChangeWorkflow])
-    await replayer.replay_workflow(load(name))
+    await replayer.replay_workflow(load(path))
 
 
 @workflow.defn(name="NetworkChangeWorkflow")
@@ -106,7 +111,7 @@ class ReorderedWorkflow:
 async def test_an_incompatible_change_is_caught_by_the_replay() -> None:
     replayer = Replayer(workflows=[ReorderedWorkflow])
     with pytest.raises(NondeterminismError):
-        await replayer.replay_workflow(load("completed"))
+        await replayer.replay_workflow(load(HISTORIES / "completed-v1.json"))
 
 
 async def test_a_workflow_survives_the_loss_of_its_worker(env: WorkflowEnvironment) -> None:

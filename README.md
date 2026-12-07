@@ -170,11 +170,20 @@ the code, and tests keep the code, the contract and the domain in line.
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/change-requests` | requester | Submit a change; it is checked against the policy at once |
 | `GET` | `/api/v1/change-requests` | any | List changes, filter by `status` and `kind`, paginated |
-| `GET` | `/api/v1/change-requests/{id}` | any | One change with its full status history |
+| `GET` | `/api/v1/change-requests/{id}` | any | One change with its full status history and its plan |
+| `GET` | `/api/v1/change-requests/{id}/progress` | any | Live stage of the change's workflow (planning, awaiting decision, applying...) and the approval deadline |
 | `POST` | `/api/v1/change-requests/{id}/approve` | approver | Approve a planned change (never your own) |
 | `POST` | `/api/v1/change-requests/{id}/reject` | approver | Reject a planned change, with a reason |
 | `POST` | `/api/v1/change-requests/{id}/cancel` | requester or approver | Cancel a change that has not started |
 | `GET` | `/health/live`, `/health/ready` | public | Kubernetes probes |
+
+The API drives the workflow engine: a validated change starts its `NetworkChangeWorkflow`
+at once, and every approval, rejection or cancellation is recorded in the database first,
+then signalled to the workflow ([ADR-0006](docs/adr/0006-database-first-human-decisions.md)).
+If Temporal is briefly unreachable, the request still succeeds: the decision is safe in the
+database, the workflow reads it when it wakes up, and `netops change-requests resume` starts
+the workflows of validated changes that missed theirs. Only `/progress` answers
+`503 Service Unavailable` while Temporal is down.
 
 ### Authentication and roles
 
@@ -438,7 +447,13 @@ The worker runs the `NetworkChangeWorkflow` and its activities: plan, wait for a
 apply, verify, complete. Until the Terraform adapter is wired, a **fake network** stands in for
 the cloud: plans are printed in Terraform's format, so the whole flow can be followed in the
 Temporal UI ([`http://localhost:8233`](http://localhost:8233)). It reads `NETOPS_TEMPORAL_*`
-variables (address, namespace, task queue), defaulting to the local stack.
+variables (address, namespace, task queue), defaulting to the local stack; the API reads the
+same variables to start workflows, plus `NETOPS_TEMPORAL_APPROVAL_TIMEOUT_HOURS` (72 by
+default): a planned change that nobody approves in time expires.
+
+```bash
+uv run netops change-requests resume   # start the workflows that were missed (idempotent)
+```
 
 To watch retries and the automatic rollback, put `[simulate:verify-failure]` (or another marker
 listed in [`docs/workflows.md`](docs/workflows.md#simulating-failures)) in a change's justification.
@@ -473,6 +488,7 @@ Every `git commit` runs, on staged files:
 | Use cases | `tests/unit/application/` | Roles, four-eyes principle, policy screening, API keys, with in-memory adapters | milliseconds |
 | HTTP | `tests/unit/api/` | Status codes, Problem Details, validation, authentication, with in-memory adapters | milliseconds |
 | Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path (approval, expiry, retries, rollback) with stand-in activities and with the real use cases; **replay** of recorded histories to catch non-deterministic changes; survival of a worker loss | milliseconds |
+| API to workflow | `tests/workflows/test_api_to_workflow.py` | An HTTP request goes through the real Temporal client adapter, a worker and the real activities, until the change is completed on the (fake) network | seconds |
 | Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
 | Integration | `tests/integration/` | Real PostgreSQL 17 started by [testcontainers](https://testcontainers.com/): migrations, SQL, optimistic locking, the unique index behind `CHG-001`, the full HTTP stack wired like production | seconds |
 

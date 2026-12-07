@@ -14,7 +14,14 @@ from netops.domain.change_request.target import ChangeAction
 from netops.domain.errors import InvalidTransitionError
 from netops.domain.load_balancer.backend import LbBackend
 from netops.infrastructure.provisioning.fake import FakeNetworkProvisioner
-from tests.fakes import ALICE, BOB, FixedClock, InMemoryUnitOfWork, RecordingNotifier
+from tests.fakes import (
+    ALICE,
+    BOB,
+    FakeOrchestrator,
+    FixedClock,
+    InMemoryUnitOfWork,
+    RecordingNotifier,
+)
 
 S = ChangeRequestStatus
 BACKEND = LbBackend.of("billing-tg", "10.0.0.5", 8080)
@@ -32,7 +39,9 @@ def network() -> FakeNetworkProvisioner:
 
 @pytest.fixture
 def requests(uow: InMemoryUnitOfWork) -> ChangeRequestService:
-    return ChangeRequestService(uow=uow, clock=FixedClock(), policy=ChangePolicy())
+    return ChangeRequestService(
+        uow=uow, clock=FixedClock(), policy=ChangePolicy(), orchestrator=FakeOrchestrator()
+    )
 
 
 @pytest.fixture

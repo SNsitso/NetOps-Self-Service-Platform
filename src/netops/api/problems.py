@@ -10,7 +10,12 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from netops.api.schemas import FieldError, Problem, ViolationOut
-from netops.application.errors import ConflictError, NotFoundError, PermissionDeniedError
+from netops.application.errors import (
+    ConflictError,
+    NotFoundError,
+    PermissionDeniedError,
+    UnavailableError,
+)
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.errors import (
     InvalidTransitionError,
@@ -129,6 +134,12 @@ def register_problem_handlers(app: FastAPI) -> None:
     @app.exception_handler(ConflictError)
     def _conflict(request: Request, exc: ConflictError) -> JSONResponse:
         return problem_response(409, "conflict", "Conflict", str(exc), instance=path(request))
+
+    @app.exception_handler(UnavailableError)
+    def _unavailable(request: Request, exc: UnavailableError) -> JSONResponse:
+        return problem_response(
+            503, "unavailable", "A dependency is unavailable", str(exc), instance=path(request)
+        )
 
     @app.exception_handler(StarletteHTTPException)
     def _http(request: Request, exc: StarletteHTTPException) -> JSONResponse:
