@@ -339,8 +339,10 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 │   ├── application/         # Use cases, ports
 │   ├── infrastructure/      # Adapters: DB, Terraform, NetBox, AWS/GCP
 │   ├── api/                 # FastAPI routers, schemas, Problem Details errors
-│   ├── workflows/           # Temporal workflows & activities
-│   └── bootstrap.py         # Composition root: wires adapters into ports
+│   ├── workflows/           # Temporal workflow & activities (deterministic orchestration)
+│   ├── bootstrap.py         # Composition root: wires adapters into ports
+│   ├── worker.py            # Temporal worker entry point
+│   └── cli.py               # `netops` administration command
 ├── tests/{unit,contract,integration,workflows}/
 ├── infra/terraform/{modules,envs}/
 ├── deploy/{helm,argocd}/
@@ -422,8 +424,21 @@ The API reads its database settings from `NETOPS_DB_*` environment variables (or
 | Command | Effect |
 | --- | --- |
 | `make run` | Migrate, then run the API with auto-reload |
+| `make worker` | Run the Temporal worker that executes `NetworkChangeWorkflow` (restart it after rotating credentials) |
 | `make migrate` | Apply database migrations |
 | `make migration m="add x"` | Generate a migration from model changes (review it before committing) |
+
+### Run the worker
+
+```bash
+make worker    # in a second terminal: polls the `network-changes` task queue
+```
+
+The worker runs the `NetworkChangeWorkflow` and its activities: plan, wait for a decision,
+apply, verify, complete. Until the Terraform adapter is wired, a **fake network** stands in for
+the cloud: plans are printed in Terraform's format, so the whole flow can be followed in the
+Temporal UI ([`http://localhost:8233`](http://localhost:8233)). It reads `NETOPS_TEMPORAL_*`
+variables (address, namespace, task queue), defaulting to the local stack.
 
 ### Quality checks
 
@@ -454,6 +469,7 @@ Every `git commit` runs, on staged files:
 | Domain | `tests/unit/domain/` | Lifecycle, value objects and every policy rule, with no I/O (TDD) | milliseconds |
 | Use cases | `tests/unit/application/` | Roles, four-eyes principle, policy screening, API keys, with in-memory adapters | milliseconds |
 | HTTP | `tests/unit/api/` | Status codes, Problem Details, validation, authentication, with in-memory adapters | milliseconds |
+| Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path, with stand-in activities and with the real use cases | milliseconds |
 | Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
 | Integration | `tests/integration/` | Real PostgreSQL 17 started by [testcontainers](https://testcontainers.com/): migrations, SQL, optimistic locking, the unique index behind `CHG-001`, the full HTTP stack wired like production | seconds |
 

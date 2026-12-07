@@ -112,6 +112,7 @@ def update_row(row: ChangeRequestRow, change_request: ChangeRequest) -> None:
     row.approver = change_request.approver
     row.violations = [{"code": v.code, "message": v.message} for v in change_request.violations]
     row.updated_at = change_request.updated_at
+    row.plan = change_request.plan
     known = len(row.history)
     for position, change in enumerate(change_request.history[known:], start=known):
         row.history.append(_history_row(position, change))
@@ -129,6 +130,7 @@ def to_domain(row: ChangeRequestRow) -> ChangeRequest:
         updated_at=row.updated_at,
         approver=row.approver,
         violations=[Violation(v["code"], v["message"]) for v in row.violations],
+        plan=row.plan,
         history=[
             StatusChange(
                 ChangeRequestStatus(h.from_status) if h.from_status else None,

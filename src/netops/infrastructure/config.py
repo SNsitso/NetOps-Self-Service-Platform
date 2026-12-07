@@ -27,3 +27,14 @@ class DatabaseSettings(BaseSettings):
             port=self.port,
             database=self.name,
         )
+
+
+class TemporalSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="NETOPS_TEMPORAL_", env_file=".env", extra="ignore"
+    )
+
+    address: str = "localhost:7233"
+    namespace: str = "default"
+    task_queue: str = "network-changes"
+    activity_threads: int = 10

@@ -14,12 +14,15 @@ from sqlalchemy.orm import Session, sessionmaker
 from netops.api.app import create_app as create_api
 from netops.application.api_keys import ApiKeyService
 from netops.application.change_requests import ChangeRequestService
+from netops.application.execution import ChangeExecutionService
+from netops.application.ports import NetworkProvisioner
 from netops.domain.change_request.policy import ChangePolicy
 from netops.infrastructure.clock import SystemClock
 from netops.infrastructure.config import DatabaseSettings
 from netops.infrastructure.db.api_key_store import SqlApiKeyStore
 from netops.infrastructure.db.engine import database_is_ready, make_engine, make_session_factory
 from netops.infrastructure.db.unit_of_work import SqlUnitOfWork
+from netops.infrastructure.provisioning.fake import FakeNetworkProvisioner
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +46,17 @@ def build_change_request_service(db: Database) -> ChangeRequestService:
         uow=lambda: SqlUnitOfWork(db.sessions),
         clock=SystemClock(),
         policy=ChangePolicy(),
+    )
+
+
+def build_execution_service(
+    db: Database, provisioner: NetworkProvisioner | None = None
+) -> ChangeExecutionService:
+    # Fake network until the Terraform adapter exists (phase 3).
+    return ChangeExecutionService(
+        uow=lambda: SqlUnitOfWork(db.sessions),
+        clock=SystemClock(),
+        provisioner=provisioner or FakeNetworkProvisioner(),
     )
 
 

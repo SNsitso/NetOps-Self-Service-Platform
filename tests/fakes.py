@@ -17,6 +17,7 @@ from netops.domain.change_request.status import ChangeRequestStatus
 from netops.domain.change_request.target import ChangeTarget
 
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
+PLAN = "Plan: 1 to add, 0 to change, 0 to destroy."
 
 ALICE = Principal("alice", frozenset({Role.REQUESTER}))
 BOB = Principal("bob", frozenset({Role.APPROVER}))

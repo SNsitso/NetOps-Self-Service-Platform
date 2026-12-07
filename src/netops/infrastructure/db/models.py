@@ -82,6 +82,7 @@ class ChangeRequestRow(Base):
     requester: Mapped[str] = mapped_column(String(255))
     approver: Mapped[str | None] = mapped_column(String(255))
     violations: Mapped[list[dict[str, str]]] = mapped_column(JSONB)
+    plan: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     # Optimistic locking: every UPDATE checks and bumps the version.

@@ -79,3 +79,24 @@ class Authenticator(Protocol):
     def authenticate(self, api_key: str) -> Principal | None:
         """The owner of `api_key`, or None if the key is unknown or revoked."""
         ...
+
+
+class NetworkProvisioner(Protocol):
+    """Carries out a change on the network (Terraform in production).
+
+    Raises ProvisioningError when the network refuses the change.
+    """
+
+    def plan(self, change_request: ChangeRequest) -> str:
+        """Human-readable description of what will change, shown to the approver."""
+        ...
+
+    def apply(self, change_request: ChangeRequest) -> None: ...
+
+    def verify(self, change_request: ChangeRequest) -> bool:
+        """True when the change works as intended (connectivity, DNS resolution...)."""
+        ...
+
+    def rollback(self, change_request: ChangeRequest) -> None:
+        """Restore the state that existed before `apply`."""
+        ...
