@@ -6,7 +6,7 @@
 ![Status](https://img.shields.io/badge/status-work%20in%20progress-orange)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 
-> 🚧 **Work in progress.** This README grows with the code: every section marked *(planned)* describes a part that is not built yet.
+> **Work in progress.** This README grows with the code: every section marked *(planned)* describes a part that is not built yet.
 
 ---
 
