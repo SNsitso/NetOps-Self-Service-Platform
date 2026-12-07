@@ -19,6 +19,7 @@ from netops.domain.errors import (
     InvalidValueError,
     SegregationOfDutiesError,
 )
+from netops.domain.shared.policy import Violation
 
 SYSTEM_ACTOR = "system"
 JUSTIFICATION_MIN_LENGTH = 10
@@ -67,7 +68,7 @@ class ChangeRequest:
         updated_at: datetime,
         history: Iterable[StatusChange],
         approver: str | None = None,
-        violations: Iterable[str] = (),
+        violations: Iterable[Violation] = (),
     ) -> None:
         self.id = id
         self.requester = requester
@@ -134,7 +135,7 @@ class ChangeRequest:
         return self._approver
 
     @property
-    def violations(self) -> tuple[str, ...]:
+    def violations(self) -> tuple[Violation, ...]:
         return self._violations
 
     @property
@@ -146,11 +147,12 @@ class ChangeRequest:
     def validate(self, *, at: datetime) -> None:
         self._transition(_S.VALIDATED, actor=SYSTEM_ACTOR, at=at)
 
-    def invalidate(self, violations: Iterable[str], *, at: datetime) -> None:
+    def invalidate(self, violations: Iterable[Violation], *, at: datetime) -> None:
         found = tuple(violations)
         if not found:
             raise InvalidValueError("an invalid change request needs at least one violation")
-        self._transition(_S.INVALID, actor=SYSTEM_ACTOR, at=at, reason="; ".join(found))
+        reason = "; ".join(str(v) for v in found)
+        self._transition(_S.INVALID, actor=SYSTEM_ACTOR, at=at, reason=reason)
         self._violations = found
 
     def mark_planned(self, *, at: datetime) -> None:

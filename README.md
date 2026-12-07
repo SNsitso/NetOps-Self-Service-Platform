@@ -129,6 +129,30 @@ can never reach the rest of the code.
 Shared network value objects live in `domain/shared` (shared kernel): `Cidr`, `Port`,
 `PortRange`, `Protocol`.
 
+### Validation policy
+
+Before a change is planned, the `ChangePolicy` domain service checks it against the rules
+below. Every broken rule is reported at once with a stable code, so the requester can fix
+everything in one go. Content rules apply to `create` only: removing access is always allowed,
+because that is how risky rules get cleaned up.
+
+| Code | Rule | Default |
+| --- | --- | --- |
+| `FW-001` | Ingress from the whole internet (`0.0.0.0/0`, `::/0`) only for public web ports | TCP 80, 443 |
+| `FW-002` | No rule towards loopback or link-local networks (cloud metadata endpoint) | `127.0.0.0/8`, `169.254.0.0/16`, `::1/128`, `fe80::/10`, configurable |
+| `FW-003` | Sensitive ports (SSH, RDP, databases, caches...) only from a narrow private source | private and at least `/24` (IPv4) or `/64` (IPv6) |
+| `FW-004` | Ingress rules must name a protocol, not `all` | |
+| `FW-005` | Port ranges are limited in size | 1024 ports |
+| `DNS-001` | No CNAME at the zone apex (RFC 1912) | |
+| `DNS-002` | Only zones managed by the platform (also for deletes) | any zone when the list is empty |
+| `DNS-003` | A CNAME cannot point to itself | |
+| `LB-001` | Load balancer backends must be private addresses | |
+| `LB-002` | Loopback, link-local, unspecified and multicast addresses are not backends | |
+| `CHG-001` | Only one live change request per network resource (avoids races at apply time) | |
+
+Each bounded context owns its rules (`FirewallPolicy`, `DnsPolicy`, `LbPolicy`); thresholds are
+configuration values, not hard-coded constants.
+
 ---
 
 ## Architecture
