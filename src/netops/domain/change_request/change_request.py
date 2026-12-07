@@ -13,6 +13,7 @@ from datetime import datetime
 from uuid import UUID
 
 from netops.domain.change_request.status import ChangeRequestStatus, can_transition
+from netops.domain.change_request.target import ChangeAction, ChangeTarget
 from netops.domain.errors import (
     InvalidTransitionError,
     InvalidValueError,
@@ -58,6 +59,8 @@ class ChangeRequest:
         *,
         id: UUID,
         requester: str,
+        action: ChangeAction,
+        target: ChangeTarget,
         justification: str,
         status: ChangeRequestStatus,
         created_at: datetime,
@@ -68,6 +71,8 @@ class ChangeRequest:
     ) -> None:
         self.id = id
         self.requester = requester
+        self.action = action
+        self.target = target
         self.justification = justification
         self._status = status
         self.created_at = created_at
@@ -84,6 +89,8 @@ class ChangeRequest:
         *,
         id: UUID,
         requester: str,
+        action: ChangeAction,
+        target: ChangeTarget,
         justification: str,
         at: datetime,
     ) -> ChangeRequest:
@@ -98,6 +105,8 @@ class ChangeRequest:
         return cls(
             id=id,
             requester=requester,
+            action=action,
+            target=target,
             justification=justification,
             status=_S.SUBMITTED,
             created_at=at,
@@ -106,6 +115,11 @@ class ChangeRequest:
         )
 
     # ------------------------------------------------------------------ read-only state
+
+    @property
+    def kind(self) -> str:
+        """firewall_rule, dns_record or lb_backend."""
+        return self.target.KIND
 
     @property
     def status(self) -> ChangeRequestStatus:
@@ -219,4 +233,7 @@ class ChangeRequest:
         return hash(self.id)
 
     def __repr__(self) -> str:
-        return f"ChangeRequest(id={self.id}, status={self._status}, requester={self.requester!r})"
+        return (
+            f"ChangeRequest(id={self.id}, {self.action} {self.kind}, status={self._status}, "
+            f"requester={self.requester!r})"
+        )

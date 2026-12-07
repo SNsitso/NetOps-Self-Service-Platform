@@ -114,6 +114,21 @@ Business rules enforced by the aggregate:
   violations.
 - All timestamps are timezone-aware; the history is read-only from outside the aggregate.
 
+### What a change request targets
+
+A change request has an **action** (`create` or `delete`) and a **target**, one of three immutable
+value objects. Each one validates itself when it is created, so an invalid port, CIDR or DNS name
+can never reach the rest of the code.
+
+| Target | Bounded context | Fields and built-in validation |
+| --- | --- | --- |
+| `FirewallRule` | `domain/firewall` | security group name, direction (`ingress` / `egress`), protocol (`tcp`, `udp`, `icmp`, `all`), port range (required for TCP/UDP, forbidden otherwise), peer CIDR (host bits must be zero), one-line description |
+| `DnsRecord` | `domain/dns` | zone, name (RFC 1123 labels or `@` for the apex), type (`A`, `AAAA`, `CNAME`) with a matching value, TTL 60 s to 24 h; names are lower-cased and FQDNs limited to 253 characters |
+| `LbBackend` | `domain/load_balancer` | target group name (AWS rules), IP address, port |
+
+Shared network value objects live in `domain/shared` (shared kernel): `Cidr`, `Port`,
+`PortRange`, `Protocol`.
+
 ---
 
 ## Architecture
@@ -286,7 +301,7 @@ Design choices:
 | --- | --- |
 | `make check` | Everything CI runs: lint + tests |
 | `make test` | Run the test suite (`pytest`) |
-| `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy) |
+| `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy), architecture rules (import-linter: the domain may not import any framework or outer layer) |
 | `make format` | Auto-fix lint issues and format the code |
 | `uv run pre-commit run --all-files` | Run every git hook on the whole repository |
 

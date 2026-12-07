@@ -17,6 +17,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.17",
     "mypy>=2.4.1",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
@@ -43,3 +44,23 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
+
+# Architecture rules from ADR-0001, checked by `lint-imports` (make lint, CI)
+[tool.importlinter]
+root_package = "netops"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "The domain depends on nothing but the standard library"
+type = "forbidden"
+source_modules = ["netops.domain"]
+forbidden_modules = [
+    "netops.application",
+    "netops.infrastructure",
+    "netops.api",
+    "netops.workflows",
+    "fastapi",
+    "pydantic",
+    "sqlalchemy",
+    "temporalio",
+]

@@ -33,6 +33,7 @@ lint: ## Lint, check formatting and type-check
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run mypy
+	uv run lint-imports
 
 format: ## Auto-fix lint issues and format the code
 	uv run ruff check --fix .
