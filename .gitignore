@@ -40,3 +40,5 @@ crash.log
 .vscode/
 .idea/
 .DS_Store
+# Reusable modules do not pin providers: only environments keep their lock file
+infra/terraform/modules/**/.terraform.lock.hcl

@@ -19,6 +19,7 @@
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
 - [Graphical interfaces](#graphical-interfaces)
+- [Infrastructure (Terraform)](#infrastructure-terraform)
 - [Deployment](#deployment)
 - [Repository layout](#repository-layout)
 - [Getting started](#getting-started)
@@ -290,6 +291,8 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 | [0005](docs/adr/0005-personal-api-keys-with-roles.md) | Personal API keys with roles, stored as SHA-256 digests |
 | [0006](docs/adr/0006-database-first-human-decisions.md) | Human decisions are recorded in the database first, then signalled to the workflow |
 | [0007](docs/adr/0007-portal-sessions-with-api-key-cookie.md) | Portal sign-in with the personal API key in a hardened cookie |
+| [0008](docs/adr/0008-terraform-tested-without-a-cloud-emulator.md) | Terraform is tested with simulated providers; real applies only in a sandbox |
+| [0009](docs/adr/0009-foundation-and-change-terraform-modules.md) | Foundation modules owned by the platform, one small module per kind of change |
 
 ---
 
@@ -349,6 +352,58 @@ How it stays safe in a browser ([ADR-0007](docs/adr/0007-portal-sessions-with-ap
 
 ---
 
+## Infrastructure (Terraform)
+
+The network that change requests modify is described with Terraform, in two layers
+([ADR-0009](docs/adr/0009-foundation-and-change-terraform-modules.md)):
+
+| Layer | Modules | Applied by | Changes |
+| --- | --- | --- | --- |
+| **Foundation** | `vpc`, `security_groups`, `dns_zone`, `alb` composed in `envs/<env>` | The platform team, through pull requests | Rarely |
+| **Changes** | `firewall_rule`, `dns_record`, `lb_backend` | The workflow, one state per change request (step 3.2) | Every approved request |
+
+```
+infra/terraform/
+├── modules/
+│   ├── vpc/              # VPC, public + private subnet per zone, locked default security group, no NAT
+│   ├── security_groups/  # Empty groups: rules only come from change requests (no inline rules)
+│   ├── dns_zone/         # Route 53 private hosted zone attached to the VPC
+│   ├── alb/              # Internal ALB, IP target groups, HTTPS when a certificate is given
+│   ├── firewall_rule/    # One security group rule (tcp/udp ports, icmp, all; IPv4 or IPv6)
+│   ├── dns_record/       # One A, AAAA or CNAME record (never overwrites a record made elsewhere)
+│   └── lb_backend/       # One IP backend registered in a target group
+└── envs/
+    └── sandbox/          # The foundation for a throw-away AWS sandbox
+```
+
+Design rules:
+
+- **Sandbox-compatible**: region, availability zones, name prefix and CIDRs are variables; no
+  value is hard-coded. Credentials only come from environment variables (`AWS_*`).
+- **Same rules as the domain**: change modules validate their inputs like the Python value
+  objects (security group names, ports, CIDRs, record types), so a malformed change is refused
+  even if it got past the platform.
+- **Secure defaults**: private subnets without Internet route, empty default security group,
+  internal load balancer reachable only from allowed networks and talking only to the VPC,
+  invalid HTTP headers dropped, TLS 1.2+ when HTTPS is enabled.
+
+**Tested without a cloud account** ([ADR-0008](docs/adr/0008-terraform-tested-without-a-cloud-emulator.md)):
+every module has `terraform test` files run against a simulated AWS provider.
+
+```bash
+make tf-check     # format, validate every module and environment, run the module tests
+```
+
+**Cost of the sandbox foundation** while it exists: application load balancer about 16 USD per
+month plus traffic, Route 53 private zone 0.50 USD per month; VPC, subnets and security groups
+are free and there is no NAT gateway. Nothing is applied by the tests. After any real apply:
+
+```bash
+terraform -chdir=infra/terraform/envs/sandbox destroy
+```
+
+---
+
 ## Deployment
 
 | Target | Description | Cost |
@@ -380,7 +435,9 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 │   ├── worker.py            # Temporal worker entry point
 │   └── cli.py               # `netops` administration command
 ├── tests/{unit,contract,integration,workflows}/
-├── infra/terraform/{modules,envs}/
+├── infra/terraform/
+│   ├── modules/             # Foundation (vpc, security_groups, dns_zone, alb) and changes (firewall_rule, dns_record, lb_backend)
+│   └── envs/sandbox/        # Foundation composed for a throw-away AWS sandbox
 ├── deploy/{helm,argocd}/
 ├── docker/                  # Config mounted into local containers
 │   ├── postgres/init/       # First-start script: databases + dedicated users
@@ -400,6 +457,7 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 - Linux, macOS or WSL2
 - [uv](https://docs.astral.sh/uv/) (manages Python 3.12, the virtualenv and the lockfile)
 - Git, Docker
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.14 or later (for `make tf-check`)
 
 ### Setup
 
@@ -501,6 +559,7 @@ listed in [`docs/workflows.md`](docs/workflows.md#simulating-failures)) in a cha
 | `make test-unit` / `make test-integration` | Fast tests only (no Docker) / tests against a throw-away PostgreSQL |
 | `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy), architecture rules (import-linter: dependencies point inwards, see [Architecture](#architecture)) |
 | `make format` | Auto-fix lint issues and format the code |
+| `make tf-check` | Terraform: format check, validate, module tests (simulated AWS, no account needed) |
 | `uv run pre-commit run --all-files` | Run every git hook on the whole repository |
 
 ### Git hooks
@@ -524,6 +583,7 @@ Every `git commit` runs, on staged files:
 | Portal | `tests/unit/api/test_portal*.py` | Sign-in, cookie attributes, CSRF, security headers, escaping, every page and decision through the real FastAPI app | milliseconds |
 | Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path (approval, expiry, retries, rollback) with stand-in activities and with the real use cases; **replay** of recorded histories to catch non-deterministic changes; survival of a worker loss | milliseconds |
 | API to workflow | `tests/workflows/test_api_to_workflow.py` | An HTTP request goes through the real Temporal client adapter, a worker and the real activities, until the change is completed on the (fake) network | seconds |
+| Terraform | `infra/terraform/modules/*/tests/` | Each module builds what is asked and refuses malformed input, against a simulated AWS provider | seconds |
 | Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
 | Integration | `tests/integration/` | Real PostgreSQL 17 started by [testcontainers](https://testcontainers.com/): migrations, SQL, optimistic locking, the unique index behind `CHG-001`, the full HTTP stack wired like production | seconds |
 
@@ -535,11 +595,12 @@ no shared state with the local stack.
 
 ## Continuous integration
 
-Every pull request (and every push to `main`) runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub Actions. Both jobs run in parallel, in under a minute:
+Every pull request (and every push to `main`) runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub Actions. The jobs run in parallel:
 
 | Job | What it does |
 | --- | --- |
 | **Lint, type-check and tests** | `uv sync --locked` (fails if `uv.lock` is out of date), then `make check`: the exact command developers run locally, including the integration tests against a throw-away PostgreSQL (Docker is available on the runner) |
+| **Terraform format, validate and tests** | `make tf-check`: `terraform fmt`, `validate` of every module and environment, and the module tests against a simulated AWS provider. No cloud credentials in CI |
 | **Secret scanning (full git history)** | gitleaks on **every commit**, not only the latest one: a secret committed then deleted is still caught |
 
 Supply-chain and security hardening:

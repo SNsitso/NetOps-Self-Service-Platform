@@ -46,3 +46,11 @@ updates:
       interval: weekly
     commit-message:
       prefix: chore
+
+  # Terraform providers of the environments (their .terraform.lock.hcl)
+  - package-ecosystem: terraform
+    directory: /infra/terraform/envs/sandbox
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
