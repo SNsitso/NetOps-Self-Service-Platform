@@ -109,7 +109,13 @@ flowchart TB
 - **Infrastructure**: *adapters* implementing those ports (database, Terraform, NetBox, cloud SDKs).
 - **API / Portal / Workflows**: entry points that drive the same use cases - the web portal is just another adapter.
 
-Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/) *(planned)*.
+Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
+
+| ADR | Decision |
+| --- | --- |
+| [0001](docs/adr/0001-ddd-hexagonal-architecture.md) | Domain-Driven Design with a hexagonal architecture |
+| [0002](docs/adr/0002-self-hosted-temporal-on-postgresql.md) | Self-hosted Temporal server with PostgreSQL persistence |
+| [0003](docs/adr/0003-self-service-portal-htmx-jinja2.md) | Server-rendered self-service portal with FastAPI, Jinja2 and HTMX |
 
 ---
 
@@ -161,9 +167,7 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 ```text
 .
 ├── docs/
-│   ├── adr/                 # Architecture Decision Records
-│   ├── runbooks/            # Operational procedures
-│   └── architecture.md
+│   └── adr/                 # Architecture Decision Records (runbooks and architecture.md planned)
 ├── src/netops/
 │   ├── domain/              # Entities, value objects, business rules
 │   ├── application/         # Use cases, ports
