@@ -172,8 +172,26 @@ the code, and tests keep the code, the contract and the domain in line.
 | `POST` | `/api/v1/change-requests/{id}/cancel` | requester or approver | Cancel a change that has not started |
 | `GET` | `/health/live`, `/health/ready` | public | Kubernetes probes |
 
-Authentication uses a personal API key in the `X-API-Key` header. The requester is always the
-owner of the key, never a field of the body.
+### Authentication and roles
+
+Every call but the health probes needs a personal API key in the `X-API-Key` header
+([ADR-0005](docs/adr/0005-personal-api-keys-with-roles.md)). The requester of a change is
+always the owner of the key, never a field of the body.
+
+| Role | Can |
+| --- | --- |
+| `requester` | Submit changes, cancel their own changes, read everything |
+| `approver` | Approve or reject planned changes (never their own), cancel any change, read everything |
+
+Keys look like `nsp_<key id>_<secret>`. The secret is printed once at creation and only its
+SHA-256 digest is stored. Keys are managed with the `netops` command:
+
+```bash
+uv run netops api-key create --owner alice --role requester      # prints the key once
+uv run netops api-key create --owner bob --role approver --role requester
+uv run netops api-key list                                        # never shows secrets
+uv run netops api-key revoke <key id>                             # effective immediately
+```
 
 Errors use [Problem Details (RFC 9457)](https://www.rfc-editor.org/rfc/rfc9457). A change that
 breaks the policy is refused with `422` and every violation, and is still recorded for the audit
@@ -256,6 +274,7 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 | [0002](docs/adr/0002-self-hosted-temporal-on-postgresql.md) | Self-hosted Temporal server with PostgreSQL persistence |
 | [0003](docs/adr/0003-self-service-portal-htmx-jinja2.md) | Server-rendered self-service portal with FastAPI, Jinja2 and HTMX |
 | [0004](docs/adr/0004-api-first-openapi-contract.md) | API-first with a hand-written OpenAPI contract and Problem Details errors |
+| [0005](docs/adr/0005-personal-api-keys-with-roles.md) | Personal API keys with roles, stored as SHA-256 digests |
 
 ---
 
@@ -386,6 +405,9 @@ Design choices:
 make up        # PostgreSQL and Temporal
 make run       # apply migrations, then serve the API on http://localhost:8000 (auto-reload)
 curl -s localhost:8000/health/ready
+
+KEY=$(uv run netops api-key create --owner alice --role requester)
+curl -s localhost:8000/api/v1/change-requests -H "X-API-Key: $KEY"
 ```
 
 The API reads its database settings from `NETOPS_DB_*` environment variables (or `.env`):
@@ -442,7 +464,9 @@ Supply-chain and security hardening:
 - No secrets in the repository; credentials come from environment variables only (`.env.example` provided, `.env` ignored).
 - Least-privilege IAM for every component.
 - Strict input validation at the API boundary and in the domain.
-- Every change requires an explicit human approval and is fully audited.
+- Every change requires an explicit human approval, by someone other than the requester (four-eyes principle), and is fully audited.
+- Personal, revocable API keys; only SHA-256 digests are stored, compared in constant time.
+- Unknown fields in requests are refused (no mass assignment); identity always comes from the key.
 - Secret scanning on every commit (pre-commit) and on the full git history (CI).
 - CI actions pinned to commit SHAs; least-privilege `GITHUB_TOKEN`; protected `main` branch.
 - Planned: checkov, tflint and Trivy scans in CI.

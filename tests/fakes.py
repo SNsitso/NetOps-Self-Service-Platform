@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Self
 from uuid import UUID
 
+from netops.application.api_keys import ApiKeyRecord
 from netops.application.identity import Principal, Role
 from netops.application.ports import Page
 from netops.domain.change_request.change_request import ChangeRequest
@@ -114,3 +116,25 @@ class FakeAuthenticator:
 
     def authenticate(self, api_key: str) -> Principal | None:
         return self.keys.get(api_key)
+
+
+class InMemoryApiKeyStore:
+    def __init__(self) -> None:
+        self.records: dict[str, ApiKeyRecord] = {}
+
+    def add(self, record: ApiKeyRecord) -> None:
+        self.records[record.key_id] = record
+
+    def find(self, key_id: str) -> ApiKeyRecord | None:
+        return self.records.get(key_id)
+
+    def revoke(self, key_id: str, *, at: datetime) -> bool:
+        record = self.records.get(key_id)
+        if record is None:
+            return False
+        if record.revoked_at is None:
+            self.records[key_id] = replace(record, revoked_at=at)
+        return True
+
+    def all(self) -> list[ApiKeyRecord]:
+        return list(self.records.values())

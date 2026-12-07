@@ -19,3 +19,4 @@ context, the options considered, the choice made and its consequences, both posi
 | [0002](0002-self-hosted-temporal-on-postgresql.md) | Self-hosted Temporal server with PostgreSQL persistence | Accepted |
 | [0003](0003-self-service-portal-htmx-jinja2.md) | Server-rendered self-service portal with FastAPI, Jinja2 and HTMX | Accepted |
 | [0004](0004-api-first-openapi-contract.md) | API-first with a hand-written OpenAPI contract and Problem Details errors | Accepted |
+| [0005](0005-personal-api-keys-with-roles.md) | Personal API keys with roles, stored as SHA-256 digests | Accepted |
