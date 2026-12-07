@@ -47,8 +47,11 @@ class SqlChangeRequestRepository:
         kind: str | None,
         limit: int,
         offset: int,
+        requester: str | None = None,
     ) -> Page:
         query = select(ChangeRequestRow)
+        if requester is not None:
+            query = query.where(ChangeRequestRow.requester == requester)
         if status is not None:
             query = query.where(ChangeRequestRow.status == status.value)
         if kind is not None:

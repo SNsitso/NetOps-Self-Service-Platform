@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import field, choice %}
+{% block title %}New request{% endblock %}
+{% block content %}
+<h1>Request a network change</h1>
+<p class="muted">Your request is checked against the network policy at once. If it passes, a plan is prepared and an approver reviews it.</p>
+
+<nav class="tabs" aria-label="Type of change">
+  {% for k, label in KIND_LABELS.items() %}
+  <a href="/portal/requests/new?kind={{ k }}"{% if k == kind %} aria-current="page"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+
+<form class="card" method="post" action="/portal/requests">
+  <input type="hidden" name="csrf_token" value="{{ session.csrf }}">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  {% if general_error %}<div class="alert" role="alert">{{ general_error }}</div>{% endif %}
+  {% if errors.get("kind") %}<div class="alert" role="alert">{{ errors["kind"] }}</div>{% endif %}
+
+  <fieldset class="inline">
+    <legend>Action</legend>
+    {% for action in actions %}
+    <label><input type="radio" name="action" value="{{ action }}"{% if values.get("action", "create") == action %} checked{% endif %}> {{ action | capitalize }}</label>
+    {% endfor %}
+    {% if errors.get("action") %}<p class="error">{{ errors["action"] }}</p>{% endif %}
+  </fieldset>
+
+  <div class="grid">
+  {% if kind == "firewall_rule" %}
+    {{ field("security_group", "Security group", values, errors, help="Lowercase letters, digits and hyphens, e.g. billing-frontend", attrs='maxlength="63"') }}
+    {{ choice("direction", "Direction", directions, values, errors) }}
+    {{ choice("protocol", "Protocol", protocols, values, errors) }}
+    {{ field("ports", "Ports", values, errors, help="443 or a range like 8000-8100; leave empty for icmp and all", required=false, attrs='maxlength="11"') }}
+    {{ field("peer", "Peer network (CIDR)", values, errors, help="Source for ingress, destination for egress, e.g. 10.20.0.0/16", attrs='maxlength="43"') }}
+    {{ field("description", "Description", values, errors, required=false, attrs='maxlength="255"') }}
+  {% elif kind == "dns_record" %}
+    {{ field("zone", "Zone", values, errors, help="e.g. internal.example.com", attrs='maxlength="253"') }}
+    {{ field("name", "Name", values, errors, help="e.g. billing, or @ for the zone apex", attrs='maxlength="63"') }}
+    {{ choice("type", "Type", record_types, values, errors) }}
+    {{ field("value", "Value", values, errors, help="An IP address for A and AAAA, a host name for CNAME", attrs='maxlength="253"') }}
+    {{ field("ttl", "TTL (seconds)", values, errors, type="number", required=false, attrs='min="60" max="86400" placeholder="300"') }}
+  {% else %}
+    {{ field("target_group", "Target group", values, errors, help="e.g. billing-tg", attrs='maxlength="32"') }}
+    {{ field("address", "Backend address", values, errors, help="A private IP address", attrs='maxlength="45"') }}
+    {{ field("port", "Port", values, errors, type="number", attrs='min="1" max="65535"') }}
+  {% endif %}
+  </div>
+
+  <div class="field{% if errors.get('justification') %} has-error{% endif %}">
+    <label for="f-justification">Justification</label>
+    <textarea id="f-justification" name="justification" rows="3" minlength="10" maxlength="1000" required>{{ values.get("justification", "") }}</textarea>
+    <p class="help">Why is this change needed? It is kept in the audit trail.</p>
+    {% if errors.get("justification") %}<p class="error">{{ errors["justification"] }}</p>{% endif %}
+  </div>
+
+  <button type="submit" class="button">Submit for validation</button>
+</form>
+{% endblock %}

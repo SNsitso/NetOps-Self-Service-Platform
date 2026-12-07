@@ -40,6 +40,7 @@ class ChangeRequestRepository(Protocol):
         kind: str | None,
         limit: int,
         offset: int,
+        requester: str | None = None,
     ) -> Page:
         """Newest first."""
         ...

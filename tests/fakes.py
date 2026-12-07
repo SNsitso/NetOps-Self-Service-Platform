@@ -60,11 +60,14 @@ class InMemoryChangeRequestRepository:
         kind: str | None,
         limit: int,
         offset: int,
+        requester: str | None = None,
     ) -> Page:
         matching = [
             cr
             for cr in sorted(self.rows.values(), key=lambda cr: cr.created_at, reverse=True)
-            if (status is None or cr.status is status) and (kind is None or cr.kind == kind)
+            if (status is None or cr.status is status)
+            and (kind is None or cr.kind == kind)
+            and (requester is None or cr.requester == requester)
         ]
         return Page(items=tuple(matching[offset : offset + limit]), total=len(matching))
 

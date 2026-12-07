@@ -1,0 +1,12 @@
+{% from "_macros.html" import badge %}
+<section id="live" class="live" aria-live="polite"{% if not cr.status.is_terminal %} hx-get="/portal/requests/{{ cr.id }}/live?since={{ cr.status }}" hx-trigger="every {{ POLL_EVERY }}" hx-swap="outerHTML"{% endif %}>
+  {{ badge(cr.status) }}
+  {% if progress %}
+  <span class="stage">{{ STAGE_LABELS[progress.stage] }}</span>
+  {% if progress.approval_deadline and cr.status == "planned" %}
+  <span class="deadline">Decision needed before {{ progress.approval_deadline | when }}</span>
+  {% endif %}
+  {% elif not reachable %}
+  <span class="warn">Workflow engine unreachable; retrying.</span>
+  {% endif %}
+</section>

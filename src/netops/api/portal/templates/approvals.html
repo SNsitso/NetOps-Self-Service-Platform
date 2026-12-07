@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Approvals{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Waiting for a decision</h1></div>
+{% if page.items %}
+<table class="list">
+  <thead><tr><th>Change</th><th>Requested by</th><th>Submitted</th><th></th></tr></thead>
+  <tbody>
+    {% for cr in page.items %}
+    <tr>
+      <td><a href="/portal/requests/{{ cr.id }}">{{ cr | describe }}</a><div class="muted small">{{ KIND_LABELS[cr.kind] }} &middot; {{ cr.action }}</div></td>
+      <td>{{ cr.requester }}{% if cr.requester == session.principal.name %} <span class="muted small">(you: another approver decides)</span>{% endif %}</td>
+      <td>{{ cr.created_at | when }}</td>
+      <td><a class="button small" href="/portal/requests/{{ cr.id }}">Review the plan</a></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Nothing is waiting for a decision.</p>
+{% endif %}
+{% endblock %}

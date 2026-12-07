@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}My requests{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>My requests</h1>
+  {% if session.is_requester %}<a class="button" href="/portal/requests/new">New request</a>{% endif %}
+</div>
+{% if page.items %}
+<table class="list">
+  <thead><tr><th>Change</th><th>Action</th><th>Submitted</th><th>Status</th></tr></thead>
+  <tbody>
+    {% for cr in page.items %}
+    <tr>
+      <td><a href="/portal/requests/{{ cr.id }}">{{ cr | describe }}</a><div class="muted small">{{ KIND_LABELS[cr.kind] }}</div></td>
+      <td>{{ cr.action }}</td>
+      <td>{{ cr.created_at | when }}</td>
+      {% include "_row_status.html" %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="muted small">Statuses refresh by themselves.</p>
+{% else %}
+<p class="empty">You have not requested any change yet.{% if session.is_requester %} <a href="/portal/requests/new">Request one</a>.{% endif %}</p>
+{% endif %}
+{% endblock %}

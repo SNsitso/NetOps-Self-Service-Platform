@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {# No eval, no inline styles: compatible with the strict Content Security Policy. #}
+  <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false}'>
+  <title>{% block title %}{% endblock %} - NetOps Self-Service</title>
+  <link rel="stylesheet" href="/portal/static/portal.css">
+  <script src="/portal/static/htmx-2.0.4.min.js" defer></script>
+</head>
+{# Every HTMX request carries the CSRF token in a header. #}
+<body{% if session %} hx-headers='{"X-CSRF-Token": "{{ session.csrf }}"}'{% endif %}>
+  <header class="topbar">
+    <a class="brand" href="/portal/requests">NetOps <span>Self-Service</span></a>
+    {% if session %}
+    <nav aria-label="Main">
+      <a href="/portal/requests"{% if nav == "mine" %} aria-current="page"{% endif %}>My requests</a>
+      <a href="/portal/requests/new"{% if nav == "new" %} aria-current="page"{% endif %}>New request</a>
+      {% if session.is_approver %}
+      <a href="/portal/approvals"{% if nav == "approvals" %} aria-current="page"{% endif %}>Approvals</a>
+      {% endif %}
+    </nav>
+    <form class="signout" method="post" action="/portal/logout">
+      <input type="hidden" name="csrf_token" value="{{ session.csrf }}">
+      <span class="who">{{ session.principal.name }}</span>
+      <button type="submit" class="link">Sign out</button>
+    </form>
+    {% endif %}
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>
