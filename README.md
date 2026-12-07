@@ -15,6 +15,7 @@
 - [The problem](#the-problem)
 - [The solution](#the-solution)
 - [How a change flows through the platform](#how-a-change-flows-through-the-platform)
+- [API](#api)
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
 - [Graphical interfaces](#graphical-interfaces)
@@ -155,6 +156,44 @@ configuration values, not hard-coded constants.
 
 ---
 
+## API
+
+The API is designed **contract-first** ([ADR-0004](docs/adr/0004-api-first-openapi-contract.md)):
+[`docs/api/openapi.yaml`](docs/api/openapi.yaml) (OpenAPI 3.1) is written and reviewed before
+the code, and tests keep the code, the contract and the domain in line.
+
+| Method | Path | Role | Purpose |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/change-requests` | requester | Submit a change; it is checked against the policy at once |
+| `GET` | `/api/v1/change-requests` | any | List changes, filter by `status` and `kind`, paginated |
+| `GET` | `/api/v1/change-requests/{id}` | any | One change with its full status history |
+| `POST` | `/api/v1/change-requests/{id}/approve` | approver | Approve a planned change (never your own) |
+| `POST` | `/api/v1/change-requests/{id}/reject` | approver | Reject a planned change, with a reason |
+| `POST` | `/api/v1/change-requests/{id}/cancel` | requester or approver | Cancel a change that has not started |
+| `GET` | `/health/live`, `/health/ready` | public | Kubernetes probes |
+
+Authentication uses a personal API key in the `X-API-Key` header. The requester is always the
+owner of the key, never a field of the body.
+
+Errors use [Problem Details (RFC 9457)](https://www.rfc-editor.org/rfc/rfc9457). A change that
+breaks the policy is refused with `422` and every violation, and is still recorded for the audit
+trail:
+
+```json
+{
+  "type": "https://netops.example.com/problems/policy-violation",
+  "title": "The change breaks the network policy",
+  "status": 422,
+  "change_request_id": "7d0f6c1e-2b7a-4a51-9d1e-3f1c2b8e9a10",
+  "violations": [
+    {"code": "FW-001", "message": "ingress from 0.0.0.0/0 is only allowed for TCP ports 80, 443"},
+    {"code": "FW-003", "message": "sensitive ports 22 need a private source of at least /24 (IPv4) or /64 (IPv6), got 0.0.0.0/0"}
+  ]
+}
+```
+
+---
+
 ## Architecture
 
 The code follows **Domain-Driven Design** with a **hexagonal (ports & adapters)** architecture:
@@ -198,6 +237,7 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 | [0001](docs/adr/0001-ddd-hexagonal-architecture.md) | Domain-Driven Design with a hexagonal architecture |
 | [0002](docs/adr/0002-self-hosted-temporal-on-postgresql.md) | Self-hosted Temporal server with PostgreSQL persistence |
 | [0003](docs/adr/0003-self-service-portal-htmx-jinja2.md) | Server-rendered self-service portal with FastAPI, Jinja2 and HTMX |
+| [0004](docs/adr/0004-api-first-openapi-contract.md) | API-first with a hand-written OpenAPI contract and Problem Details errors |
 
 ---
 
@@ -249,14 +289,15 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 ```text
 .
 ├── docs/
-│   └── adr/                 # Architecture Decision Records (runbooks and architecture.md planned)
+│   ├── adr/                 # Architecture Decision Records (runbooks and architecture.md planned)
+│   └── api/openapi.yaml     # API contract, written before the code
 ├── src/netops/
 │   ├── domain/              # Entities, value objects, business rules
 │   ├── application/         # Use cases, ports
 │   ├── infrastructure/      # Adapters: DB, Terraform, NetBox, AWS/GCP
 │   ├── api/                 # FastAPI routers, schemas, auth
 │   └── workflows/           # Temporal workflows & activities
-├── tests/{unit,integration,workflows}/
+├── tests/{unit,contract,integration,workflows}/
 ├── infra/terraform/{modules,envs}/
 ├── deploy/{helm,argocd}/
 ├── docker/                  # Config mounted into local containers
@@ -324,7 +365,7 @@ Design choices:
 | Command | Purpose |
 | --- | --- |
 | `make check` | Everything CI runs: lint + tests |
-| `make test` | Run the test suite (`pytest`) |
+| `make test` | Run the test suite (`pytest`): unit tests and contract tests on `docs/api/openapi.yaml` |
 | `make lint` | Lint (ruff: pycodestyle, Pyflakes, isort, pyupgrade, bugbear, simplify), format check, strict type check (mypy), architecture rules (import-linter: the domain may not import any framework or outer layer) |
 | `make format` | Auto-fix lint issues and format the code |
 | `uv run pre-commit run --all-files` | Run every git hook on the whole repository |
