@@ -2,6 +2,7 @@
 
 > Self-service network changes - **safe, fast, auditable and reversible** - powered by an API-first Python backend, Temporal workflows and Terraform.
 
+[![CI](https://github.com/SNsitso/NetOps-Self-Service-Platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/SNsitso/NetOps-Self-Service-Platform/actions/workflows/ci.yml)
 ![Status](https://img.shields.io/badge/status-work%20in%20progress-orange)
 ![Python](https://img.shields.io/badge/python-3.12-blue)
 
@@ -20,6 +21,7 @@
 - [Deployment](#deployment)
 - [Repository layout](#repository-layout)
 - [Getting started](#getting-started)
+- [Continuous integration](#continuous-integration)
 - [Security principles](#security-principles)
 
 ---
@@ -252,10 +254,31 @@ Every `git commit` runs, on staged files:
 
 ---
 
+## Continuous integration
+
+Every pull request (and every push to `main`) runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub Actions. Both jobs run in parallel, in about 15 seconds:
+
+| Job | What it does |
+| --- | --- |
+| **Lint, type-check and tests** | `uv sync --locked` (fails if `uv.lock` is out of date), then `make check`: the exact command developers run locally |
+| **Secret scanning (full git history)** | gitleaks on **every commit**, not only the latest one: a secret committed then deleted is still caught |
+
+Supply-chain and security hardening:
+
+- Third-party actions are **pinned to a full commit SHA** (immutable), kept up to date by **Dependabot**, which also tracks Python dependencies, container images and pre-commit hooks.
+- The `GITHUB_TOKEN` is **read-only** (`permissions: contents: read`) and is not persisted in the checkout.
+- Runner image, uv and gitleaks versions are pinned; a new push cancels the outdated run of the same branch.
+
+`main` is protected by a repository ruleset: changes land **only through a pull request**, both checks must pass on a branch that is **up to date** with `main`, and force pushes and branch deletion are blocked.
+
+---
+
 ## Security principles
 
 - No secrets in the repository; credentials come from environment variables only (`.env.example` provided, `.env` ignored).
 - Least-privilege IAM for every component.
 - Strict input validation at the API boundary and in the domain.
 - Every change requires an explicit human approval and is fully audited.
-- Security scanning in CI: checkov, tflint, Trivy, ruff security rules.
+- Secret scanning on every commit (pre-commit) and on the full git history (CI).
+- CI actions pinned to commit SHAs; least-privilege `GITHUB_TOKEN`; protected `main` branch.
+- Planned: checkov, tflint and Trivy scans in CI.
