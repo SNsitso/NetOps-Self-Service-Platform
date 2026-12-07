@@ -73,6 +73,9 @@ flowchart LR
 
 The whole lifecycle is a **durable [Temporal](https://temporal.io/) workflow**: it survives worker crashes and restarts, waits days for an approval if needed, retries transient failures, and runs compensation steps (Saga pattern) on failure.
 
+The workflow design (activities, retry policies, determinism rules, how human decisions reach the
+workflow) is described in [`docs/workflows.md`](docs/workflows.md).
+
 ### Change request lifecycle
 
 Each request is a `ChangeRequest` aggregate whose status can only move along the transitions
@@ -276,6 +279,7 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 | [0003](docs/adr/0003-self-service-portal-htmx-jinja2.md) | Server-rendered self-service portal with FastAPI, Jinja2 and HTMX |
 | [0004](docs/adr/0004-api-first-openapi-contract.md) | API-first with a hand-written OpenAPI contract and Problem Details errors |
 | [0005](docs/adr/0005-personal-api-keys-with-roles.md) | Personal API keys with roles, stored as SHA-256 digests |
+| [0006](docs/adr/0006-database-first-human-decisions.md) | Human decisions are recorded in the database first, then signalled to the workflow |
 
 ---
 
@@ -328,6 +332,7 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 .
 ├── docs/
 │   ├── adr/                 # Architecture Decision Records (runbooks and architecture.md planned)
+│   ├── workflows.md         # Design of the Temporal workflow
 │   └── api/openapi.yaml     # API contract, written before the code
 ├── src/netops/
 │   ├── domain/              # Entities, value objects, business rules
