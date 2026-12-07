@@ -167,6 +167,24 @@ class TestRulesOnApproval:
         with pytest.raises(InvalidTransitionError):
             cr.approve("bob", at=T0)
 
+    def test_the_platform_refuses_a_change_it_cannot_plan(self) -> None:
+        cr = submit()
+        cr.validate(at=T0)
+        cr.refuse_plan(reason="Terraform: security group not managed by the platform", at=T0)
+
+        assert cr.status is S.REJECTED
+        assert cr.history[-1].actor == "system"
+        assert cr.history[-1].reason == "Terraform: security group not managed by the platform"
+        assert cr.approver is None
+
+    def test_only_a_validated_change_can_have_its_plan_refused(self) -> None:
+        with pytest.raises(InvalidTransitionError):
+            planned().refuse_plan(reason="too late", at=T0)
+        with pytest.raises(InvalidValueError, match="reason"):
+            cr = submit()
+            cr.validate(at=T0)
+            cr.refuse_plan(reason=" ", at=T0)
+
     def test_cannot_approve_before_the_plan_exists(self) -> None:
         cr = submit()
         cr.validate(at=T0)

@@ -1,18 +1,14 @@
-# What the platform needs to carry out change requests (step 3.2 reads these outputs).
+# What the platform needs to carry out change requests: the change workspaces read these
+# outputs through terraform_remote_state, by the names used in change requests.
 
 output "security_group_ids" {
   description = "Security group IDs by platform name."
   value       = module.security_groups.ids
 }
 
-output "dns_zone_id" {
-  description = "Private hosted zone that receives DNS records."
-  value       = module.dns_zone.zone_id
-}
-
-output "dns_zone_name" {
-  description = "Name of the private zone."
-  value       = module.dns_zone.name
+output "dns_zone_ids" {
+  description = "Private hosted zone IDs by zone name (change requests name the zone)."
+  value       = { (module.dns_zone.name) = module.dns_zone.zone_id }
 }
 
 output "target_group_arns" {

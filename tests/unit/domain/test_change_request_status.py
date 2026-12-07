@@ -42,6 +42,7 @@ def test_non_terminal_statuses_allow_at_least_one_transition(status: ChangeReque
         (S.SUBMITTED, S.VALIDATED),
         (S.SUBMITTED, S.INVALID),
         (S.VALIDATED, S.PLANNED),
+        (S.VALIDATED, S.REJECTED),  # the network refuses to plan it
         (S.PLANNED, S.APPROVED),
         (S.PLANNED, S.REJECTED),
         (S.PLANNED, S.EXPIRED),

@@ -11,7 +11,7 @@ from netops.domain.change_request.policy import ChangePolicy
 from netops.domain.change_request.target import ChangeAction
 from netops.domain.load_balancer.backend import LbBackend
 from netops.infrastructure.provisioning.fake import FakeNetworkProvisioner
-from netops.workflows.activities import ChangeActivities, RollbackRequest
+from netops.workflows.activities import ChangeActivities, RefusalRequest, RollbackRequest
 from tests.fakes import (
     ALICE,
     BOB,
@@ -101,3 +101,28 @@ def test_rollback_activities() -> None:
     with pytest.raises(ApplicationError):
         activities.rollback_change(RollbackRequest(cr_id, "verifying failed"))
     activities.mark_rollback_failed(RollbackRequest(cr_id, "rollback failed: lock held"))
+
+
+def test_refuse_change_records_the_refusal() -> None:
+    uow = InMemoryUnitOfWork()
+    requests = ChangeRequestService(
+        uow=uow, clock=FixedClock(), policy=ChangePolicy(), orchestrator=FakeOrchestrator()
+    )
+    execution = ChangeExecutionService(
+        uow=uow,
+        clock=FixedClock(),
+        provisioner=FakeNetworkProvisioner(),
+        notifier=RecordingNotifier(),
+    )
+    cr = requests.submit(
+        ALICE,
+        action=ChangeAction.CREATE,
+        target=LbBackend.of("billing-tg", "10.0.0.5", 80),
+        justification="Scale out billing",
+    )
+    activities = ChangeActivities(execution)
+
+    activities.refuse_change(RefusalRequest(str(cr.id), "The network refused to plan this change"))
+
+    assert requests.get(cr.id).status.value == "rejected"
+    assert activities.refuse_change in activities.all()

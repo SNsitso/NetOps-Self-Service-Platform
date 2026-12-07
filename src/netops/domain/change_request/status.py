@@ -2,10 +2,10 @@
 
 submitted -> validated -> planned -> approved -> applying -> verifying -> completed
     |            |           |           |          |            |
-    v            |           +-> rejected           +------------+-> rolling_back
- invalid         |           +-> expired                               |       |
-                 |                                                     v       v
-cancelled <------+---- (submitted, validated, planned, approved)  rolled_back  rollback_failed
+    v            v           +-> rejected           +------------+-> rolling_back
+ invalid      rejected       +-> expired                               |       |
+           (plan refused)                                              v       v
+cancelled <------ (submitted, validated, planned, approved)      rolled_back  rollback_failed
 """
 
 from collections.abc import Mapping
@@ -43,7 +43,7 @@ ALLOWED_TRANSITIONS: Final[Mapping[ChangeRequestStatus, frozenset[ChangeRequestS
     MappingProxyType(
         {
             _S.SUBMITTED: frozenset({_S.VALIDATED, _S.INVALID, _S.CANCELLED}),
-            _S.VALIDATED: frozenset({_S.PLANNED, _S.CANCELLED}),
+            _S.VALIDATED: frozenset({_S.PLANNED, _S.REJECTED, _S.CANCELLED}),
             _S.PLANNED: frozenset({_S.APPROVED, _S.REJECTED, _S.EXPIRED, _S.CANCELLED}),
             _S.APPROVED: frozenset({_S.APPLYING, _S.CANCELLED}),
             _S.APPLYING: frozenset({_S.VERIFYING, _S.ROLLING_BACK}),

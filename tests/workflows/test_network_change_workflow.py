@@ -13,7 +13,7 @@ from temporalio.exceptions import ApplicationError, WorkflowAlreadyStartedError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from netops.workflows.activities import RollbackRequest
+from netops.workflows.activities import RefusalRequest, RollbackRequest
 from netops.workflows.network_change import (
     TASK_QUEUE,
     NetworkChangeInput,
@@ -46,6 +46,7 @@ class FakeActivities:
         self.behaviours = behaviours
         self.expired_at: datetime | None = None
         self.rollback_reason: str | None = None
+        self.refusal_reason: str | None = None
         self.applied = True
 
     def _run(self, name: str) -> None:
@@ -95,6 +96,11 @@ class FakeActivities:
         async def mark_rollback_failed(request: RollbackRequest) -> None:
             self._run("rollback_failed")
 
+        @activity.defn(name="refuse_change")
+        async def refuse_change(request: RefusalRequest) -> None:
+            self.refusal_reason = request.reason
+            self._run("refuse")
+
         @activity.defn(name="notify_requester")
         async def notify_requester(cr_id: str) -> None:
             self._run("notify")
@@ -108,6 +114,7 @@ class FakeActivities:
             complete_change,
             rollback_change,
             mark_rollback_failed,
+            refuse_change,
             notify_requester,
         ]
 
@@ -177,6 +184,36 @@ class TestHappyPath:
                 )
             await handle.signal(NetworkChangeWorkflow.decision_recorded)
             await handle.result()
+
+
+class TestPlanRefused:
+    async def test_a_change_the_network_refuses_to_plan_is_rejected(
+        self, env: WorkflowEnvironment
+    ) -> None:
+        fake = FakeActivities(
+            decisions=[],
+            plan=fails(
+                "security group 'billing-old' is not managed by the platform", retryable=False
+            ),
+        )
+        worker, handle = await start(env, fake)
+        async with worker:
+            assert await handle.result() == "rejected"
+        assert fake.calls == ["plan", "refuse", "notify"]
+        assert fake.refusal_reason == (
+            "The network refused to plan this change: "
+            "security group 'billing-old' is not managed by the platform"
+        )
+
+    async def test_a_plan_that_keeps_failing_is_rejected_after_its_retries(
+        self, env: WorkflowEnvironment
+    ) -> None:
+        fake = FakeActivities(decisions=[], plan=fails("RequestLimitExceeded: throttled"))
+        worker, handle = await start(env, fake)
+        async with worker:
+            assert await handle.result() == "rejected"
+        assert fake.attempts["plan"] == 5
+        assert fake.calls[-2:] == ["refuse", "notify"]
 
 
 class TestDecision:

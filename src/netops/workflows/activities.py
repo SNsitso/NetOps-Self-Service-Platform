@@ -32,6 +32,12 @@ class RollbackRequest:
     reason: str
 
 
+@dataclass(frozen=True)
+class RefusalRequest:
+    change_request_id: str
+    reason: str
+
+
 def _sorted_errors[**P, R](function: Callable[P, R]) -> Callable[P, R]:
     @functools.wraps(function)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
@@ -94,6 +100,11 @@ class ChangeActivities:
     def mark_rollback_failed(self, request: RollbackRequest) -> None:
         self._execution.mark_rollback_failed(UUID(request.change_request_id), reason=request.reason)
 
+    @activity.defn(name="refuse_change")
+    @_sorted_errors
+    def refuse_change(self, request: RefusalRequest) -> None:
+        self._execution.refuse_plan(UUID(request.change_request_id), reason=request.reason)
+
     @activity.defn(name="notify_requester")
     @_sorted_errors
     def notify_requester(self, change_request_id: str) -> None:
@@ -109,5 +120,6 @@ class ChangeActivities:
             self.complete_change,
             self.rollback_change,
             self.mark_rollback_failed,
+            self.refuse_change,
             self.notify_requester,
         ]

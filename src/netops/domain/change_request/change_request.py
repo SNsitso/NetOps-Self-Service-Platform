@@ -167,6 +167,14 @@ class ChangeRequest:
         self._transition(_S.PLANNED, actor=SYSTEM_ACTOR, at=at)
         self._plan = plan
 
+    def refuse_plan(self, *, reason: str, at: datetime) -> None:
+        """The network refuses to plan the change (unknown resource, provider error...)."""
+        reason = _require_text(reason, "reason")
+        if self._status is not _S.VALIDATED:
+            # planned -> rejected exists, but it is an approver's decision, not the system's.
+            raise InvalidTransitionError(self._status, _S.REJECTED)
+        self._transition(_S.REJECTED, actor=SYSTEM_ACTOR, at=at, reason=reason)
+
     # ------------------------------------------------------------------ decision
 
     def approve(self, approver: str, *, at: datetime, comment: str | None = None) -> None:
