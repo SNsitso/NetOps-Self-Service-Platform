@@ -440,6 +440,9 @@ the cloud: plans are printed in Terraform's format, so the whole flow can be fol
 Temporal UI ([`http://localhost:8233`](http://localhost:8233)). It reads `NETOPS_TEMPORAL_*`
 variables (address, namespace, task queue), defaulting to the local stack.
 
+To watch retries and the automatic rollback, put `[simulate:verify-failure]` (or another marker
+listed in [`docs/workflows.md`](docs/workflows.md#simulating-failures)) in a change's justification.
+
 ### Quality checks
 
 | Command | Purpose |

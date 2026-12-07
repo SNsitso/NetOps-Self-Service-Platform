@@ -18,4 +18,12 @@ class ConflictError(ApplicationError):
 
 
 class ProvisioningError(ApplicationError):
-    """The network (cloud API, Terraform) refused or failed to carry out the change."""
+    """The network (cloud API, Terraform) refused or failed to carry out the change.
+
+    `transient` errors (throttling, timeouts) are worth retrying; others (invalid
+    configuration, permission denied) will fail again the same way.
+    """
+
+    def __init__(self, message: str, *, transient: bool = False) -> None:
+        super().__init__(message)
+        self.transient = transient

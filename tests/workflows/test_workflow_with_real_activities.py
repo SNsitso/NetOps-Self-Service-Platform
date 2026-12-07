@@ -19,7 +19,7 @@ from netops.workflows.network_change import (
     NetworkChangeWorkflow,
     workflow_id,
 )
-from tests.fakes import ALICE, BOB, FixedClock, InMemoryUnitOfWork
+from tests.fakes import ALICE, BOB, FixedClock, InMemoryUnitOfWork, RecordingNotifier
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -27,7 +27,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 async def test_full_change_from_submission_to_completion(env: WorkflowEnvironment) -> None:
     uow, clock, network = InMemoryUnitOfWork(), FixedClock(), FakeNetworkProvisioner()
     requests = ChangeRequestService(uow=uow, clock=clock, policy=ChangePolicy())
-    execution = ChangeExecutionService(uow=uow, clock=clock, provisioner=network)
+    execution = ChangeExecutionService(
+        uow=uow, clock=clock, provisioner=network, notifier=RecordingNotifier()
+    )
     record = DnsRecord(
         zone="internal.example.com", name="billing", type=DnsRecordType.A, value="10.20.0.10"
     )
@@ -76,3 +78,56 @@ async def test_full_change_from_submission_to_completion(env: WorkflowEnvironmen
         "completed",
     ]
     assert ("dns_record", "billing.internal.example.com", "A") in network.resources
+
+
+@pytest.mark.parametrize(
+    ("marker", "outcome", "network_after"),
+    [
+        ("[simulate:flaky-apply]", "completed", 1),
+        ("[simulate:apply-failure]", "rolled_back", 0),
+        ("[simulate:verify-failure]", "rolled_back", 0),
+        ("[simulate:rollback-failure]", "rollback_failed", 1),
+    ],
+)
+async def test_failures_end_to_end(
+    env: WorkflowEnvironment, marker: str, outcome: str, network_after: int
+) -> None:
+    uow, clock, network = InMemoryUnitOfWork(), FixedClock(), FakeNetworkProvisioner()
+    notifier = RecordingNotifier()
+    requests = ChangeRequestService(uow=uow, clock=clock, policy=ChangePolicy())
+    execution = ChangeExecutionService(uow=uow, clock=clock, provisioner=network, notifier=notifier)
+    record = DnsRecord(
+        zone="internal.example.com", name="api", type=DnsRecordType.A, value="10.20.0.11"
+    )
+    cr = requests.submit(
+        ALICE, action=ChangeAction.CREATE, target=record, justification=f"Demo {marker}"
+    )
+    task_queue = f"real-{uuid.uuid4()}"
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        async with Worker(
+            env.client,
+            task_queue=task_queue,
+            workflows=[NetworkChangeWorkflow],
+            activities=ChangeActivities(execution).all(),
+            activity_executor=executor,
+        ):
+            handle = await env.client.start_workflow(
+                NetworkChangeWorkflow.run,
+                NetworkChangeInput(str(cr.id)),
+                id=workflow_id(str(cr.id)),
+                task_queue=task_queue,
+            )
+            for _ in range(100):
+                if (
+                    await handle.query(NetworkChangeWorkflow.progress)
+                ).stage == "awaiting_decision":
+                    break
+            requests.approve(BOB, cr.id)
+            await handle.signal(NetworkChangeWorkflow.decision_recorded)
+
+            assert await handle.result() == outcome
+
+    assert requests.get(cr.id).status == outcome
+    assert len(network.resources) == network_after
+    assert len(notifier.sent) == 1

@@ -108,13 +108,31 @@ timeout even if the first attempt succeeded, so each one checks the current stat
 | `resolve_decision` | reads the decision recorded by the API | unlimited, backoff capped at 1 min | domain errors |
 | `expire_if_undecided` | at the deadline: expires the change if it is still `planned`, otherwise returns the decision | unlimited, backoff capped at 1 min | domain errors |
 | `apply_change` | status `applying`, `terraform apply` | 3 attempts (apply converges, but a failing provider should not be hammered) | domain errors, provisioning errors |
-| `verify_change` | status `verifying`, post-change checks | 3 attempts (checks can be flaky right after a change) | none |
+| `verify_change` | status `verifying`, post-change checks; a failed check **raises**, so the retry policy absorbs flaky checks | 3 attempts (checks can be flaky right after a change) | none |
 | `complete_change` | status `completed` | unlimited | domain errors |
-| `rollback_change` | restore the previous state, status `rolled_back` | 5 attempts; on final failure, status `rollback_failed` | domain errors |
-| `notify` | message to the requester | 3 attempts; a failed notification never fails the change | none |
+| `rollback_change` | restore the previous state, status `rolled_back` | 5 attempts; on final failure, `mark_rollback_failed` records `rollback_failed` | domain errors, provisioning errors |
+| `notify_requester` | message to the requester | 3 attempts; a failed notification never fails the change | domain errors |
 
 Each activity also has a `start_to_close_timeout`, so a hung Terraform process is detected and
 retried instead of blocking the change forever.
+
+### How errors are sorted
+
+The activities translate errors for Temporal, because only they know what an error means:
+
+| Error | Example | Retried? |
+| --- | --- | --- |
+| Business error (`DomainError`, `NotFoundError`) | invalid status transition | No: it would fail the same way every time |
+| Permanent provisioning error | permission denied, resource already exists | No |
+| Transient provisioning error | API throttled, timeout | Yes, with the activity's retry policy |
+| Anything else | database briefly unavailable | Yes |
+
+### Simulating failures
+
+Until the Terraform adapter exists, the fake network can simulate failures. Put one of these
+markers in the justification of a change request to watch retries and compensation in the
+Temporal UI: `[simulate:flaky-apply]` (two throttled attempts, then success),
+`[simulate:apply-failure]`, `[simulate:verify-failure]`, `[simulate:rollback-failure]`.
 
 ## Determinism rules for workflow code
 
