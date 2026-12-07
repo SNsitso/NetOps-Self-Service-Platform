@@ -75,7 +75,7 @@ Outcomes other than approval end the workflow early:
 | Event | Status | How |
 | --- | --- | --- |
 | Rejected or cancelled by a person | `rejected` / `cancelled` | Recorded by the API, then signalled; the workflow ends without touching the network |
-| Nobody decides in time | `expired` | The timer fires; `resolve_decision` expires the change if it is still `planned` |
+| Nobody decides in time | `expired` | The deadline passes; `expire_if_undecided` expires the change only if it is still `planned` (an approval that won the race stands) |
 | Apply or verification fails | `rolled_back` | Compensation: the previous state is restored (Saga pattern) |
 | Rollback fails too | `rollback_failed` | The workflow ends and alerts: a person must step in (runbook) |
 
@@ -85,6 +85,11 @@ Human decisions are recorded **in the database first** by the API (with the four
 and optimistic locking), and only then signalled. The signal is a wake-up call, not the
 decision itself: the workflow always reads the decision back from the database
 (`resolve_decision`). See [ADR-0006](adr/0006-database-first-human-decisions.md).
+
+The approval deadline is fixed when the plan is ready (72 hours by default, an input of the
+workflow): a signal that turns out to be early or duplicated sends the workflow back to sleep
+until the same deadline, it never restarts the countdown. The `progress` query returns the
+deadline so the portal can show it.
 
 This makes the system correct even when a signal is lost (API crash between the commit and
 the signal): the workflow finds the decision when its timer fires. And an approval that
@@ -100,7 +105,8 @@ timeout even if the first attempt succeeded, so each one checks the current stat
 | Activity | Side effect | Retries | Non-retryable |
 | --- | --- | --- | --- |
 | `plan_change` | `terraform plan`, status `planned` | 5 attempts, backoff from 2 s | domain errors (invalid transition) |
-| `resolve_decision` | reads the decision; expires the change if undecided | unlimited, backoff capped at 1 min | domain errors |
+| `resolve_decision` | reads the decision recorded by the API | unlimited, backoff capped at 1 min | domain errors |
+| `expire_if_undecided` | at the deadline: expires the change if it is still `planned`, otherwise returns the decision | unlimited, backoff capped at 1 min | domain errors |
 | `apply_change` | status `applying`, `terraform apply` | 3 attempts (apply converges, but a failing provider should not be hammered) | domain errors, provisioning errors |
 | `verify_change` | status `verifying`, post-change checks | 3 attempts (checks can be flaky right after a change) | none |
 | `complete_change` | status `completed` | unlimited | domain errors |

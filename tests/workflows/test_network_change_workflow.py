@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -25,10 +26,14 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 class FakeActivities:
     """Records calls and returns scripted answers, under the real activity names."""
 
-    def __init__(self, decisions: list[str], healthy: bool = True) -> None:
+    def __init__(
+        self, decisions: list[str], healthy: bool = True, at_deadline: str = "expired"
+    ) -> None:
         self.calls: list[str] = []
         self.decisions = decisions
         self.healthy = healthy
+        self.at_deadline = at_deadline
+        self.expired_at: datetime | None = None
 
     def all(self) -> list[Callable[..., Any]]:
         @activity.defn(name="plan_change")
@@ -40,6 +45,14 @@ class FakeActivities:
         async def resolve_decision(cr_id: str) -> str:
             self.calls.append("resolve")
             return self.decisions.pop(0)
+
+        @activity.defn(name="expire_if_undecided")
+        async def expire_if_undecided(cr_id: str) -> str:
+            self.calls.append("expire")
+            # Server time when the timer fired. (Reading the clock after `result()` is not
+            # reliable: with nothing left to wait for, the test server jumps far ahead.)
+            self.expired_at = activity.info().current_attempt_scheduled_time
+            return self.at_deadline
 
         @activity.defn(name="apply_change")
         async def apply_change(cr_id: str) -> None:
@@ -54,28 +67,38 @@ class FakeActivities:
         async def complete_change(cr_id: str) -> None:
             self.calls.append("complete")
 
-        return [plan_change, resolve_decision, apply_change, verify_change, complete_change]
+        return [
+            plan_change,
+            resolve_decision,
+            expire_if_undecided,
+            apply_change,
+            verify_change,
+            complete_change,
+        ]
 
 
 async def start(
-    env: WorkflowEnvironment, fake: FakeActivities
+    env: WorkflowEnvironment,
+    fake: FakeActivities,
+    approval_timeout: timedelta = timedelta(hours=72),
 ) -> tuple[Worker, WorkflowHandle[Any, str]]:
+    task_queue = f"{TASK_QUEUE}-{uuid.uuid4()}"  # one queue per test: workers never collide
     worker = Worker(
-        env.client, task_queue=TASK_QUEUE, workflows=[NetworkChangeWorkflow], activities=fake.all()
+        env.client, task_queue=task_queue, workflows=[NetworkChangeWorkflow], activities=fake.all()
     )
     cr_id = str(uuid.uuid4())
     handle = await env.client.start_workflow(
         NetworkChangeWorkflow.run,
-        NetworkChangeInput(cr_id),
+        NetworkChangeInput(cr_id, int(approval_timeout.total_seconds())),
         id=workflow_id(cr_id),
-        task_queue=TASK_QUEUE,
+        task_queue=task_queue,
     )
     return worker, handle
 
 
 async def wait_for_stage(handle: WorkflowHandle[Any, str], stage: str) -> None:
     for _ in range(100):
-        if await handle.query(NetworkChangeWorkflow.progress) == stage:
+        if (await handle.query(NetworkChangeWorkflow.progress)).stage == stage:
             return
     raise AssertionError(f"workflow never reached {stage}")
 
@@ -93,7 +116,7 @@ async def test_an_approved_change_is_applied_verified_and_completed(
 
         assert await handle.result() == "completed"
         assert fake.calls == ["plan", "resolve", "apply", "verify", "complete"]
-        assert await handle.query(NetworkChangeWorkflow.progress) == "done"
+        assert (await handle.query(NetworkChangeWorkflow.progress)).stage == "done"
 
 
 @pytest.mark.parametrize("decision", ["rejected", "cancelled"])
@@ -139,7 +162,49 @@ async def test_a_second_workflow_for_the_same_change_is_refused(
                 NetworkChangeWorkflow.run,
                 NetworkChangeInput(handle.id.removeprefix("change-request-")),
                 id=handle.id,
-                task_queue=TASK_QUEUE,
+                task_queue="any-queue",
             )
         await handle.signal(NetworkChangeWorkflow.decision_recorded)
         await handle.result()
+
+
+async def test_nobody_decides_in_time_and_the_change_expires(env: WorkflowEnvironment) -> None:
+    fake = FakeActivities(decisions=[])
+    worker, handle = await start(env, fake)
+    async with worker:
+        await wait_for_stage(handle, "awaiting_decision")
+        progress = await handle.query(NetworkChangeWorkflow.progress)
+
+        assert await handle.result() == "expired"  # the test server skips the 72 hours
+
+        assert fake.calls == ["plan", "expire"]
+        assert progress.approval_deadline is not None
+        assert fake.expired_at is not None
+        assert fake.expired_at >= datetime.fromisoformat(progress.approval_deadline)
+
+
+async def test_an_approval_that_wins_the_race_with_the_deadline_stands(
+    env: WorkflowEnvironment,
+) -> None:
+    """Approved in the database just before the timer fired, signal not yet delivered."""
+    fake = FakeActivities(decisions=[], at_deadline="approved")
+    worker, handle = await start(env, fake, approval_timeout=timedelta(minutes=5))
+    async with worker:
+        assert await handle.result() == "completed"
+        assert fake.calls == ["plan", "expire", "apply", "verify", "complete"]
+
+
+async def test_a_spurious_signal_does_not_restart_the_countdown(env: WorkflowEnvironment) -> None:
+    fake = FakeActivities(decisions=["planned"])
+    worker, handle = await start(env, fake, approval_timeout=timedelta(hours=1))
+    async with worker:
+        await wait_for_stage(handle, "awaiting_decision")
+        started = await env.get_current_time()
+        await env.sleep(timedelta(minutes=50))
+        await handle.signal(NetworkChangeWorkflow.decision_recorded)
+
+        assert await handle.result() == "expired"
+        assert fake.calls == ["plan", "resolve", "expire"]
+        # Expired one hour after planning, not one hour after the signal (that would be 1h50).
+        assert fake.expired_at is not None
+        assert fake.expired_at - started < timedelta(minutes=61)

@@ -51,7 +51,9 @@ async def test_full_change_from_submission_to_completion(env: WorkflowEnvironmen
                 task_queue=task_queue,
             )
             for _ in range(100):
-                if await handle.query(NetworkChangeWorkflow.progress) == "awaiting_decision":
+                if (
+                    await handle.query(NetworkChangeWorkflow.progress)
+                ).stage == "awaiting_decision":
                     break
 
             planned = requests.get(cr.id)
