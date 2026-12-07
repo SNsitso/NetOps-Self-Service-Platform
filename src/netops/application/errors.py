@@ -29,5 +29,17 @@ class ProvisioningError(ApplicationError):
         self.transient = transient
 
 
+class InventoryError(ApplicationError):
+    """The source of truth (NetBox) refused the change or could not be reached.
+
+    `transient` errors (timeout, 5xx, throttling) are worth retrying; a change that breaks an
+    inventory rule (INV-xxx) or a request NetBox rejects (4xx) will fail the same way again.
+    """
+
+    def __init__(self, message: str, *, transient: bool = False) -> None:
+        super().__init__(message)
+        self.transient = transient
+
+
 class UnavailableError(ApplicationError):
     """A dependency needed for this request (e.g. the workflow engine) cannot be reached."""

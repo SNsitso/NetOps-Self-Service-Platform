@@ -38,7 +38,7 @@ HISTORIES = Path(__file__).parent / "histories"
 RECORD = os.environ.get("NETOPS_RECORD_HISTORIES") == "1"
 # Bump when the workflow changes on purpose (with workflow.patched), then record:
 # older recordings stay, because workflows started with older code may still be running.
-VERSION = "v2"
+VERSION = "v3"
 
 
 async def record_completed(env: WorkflowEnvironment) -> WorkflowHistory:

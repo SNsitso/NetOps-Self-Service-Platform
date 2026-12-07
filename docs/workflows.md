@@ -40,12 +40,14 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant WF as NetworkChangeWorkflow
     participant ACT as Activities
+    participant NB as NetBox
     participant NET as Network (Terraform)
 
     Alice->>API: POST /change-requests
     API->>DB: store (validated)
     API->>WF: start (id = change-request-<uuid>)
     WF->>ACT: plan_change
+    ACT->>NB: INV-xxx checks (if configured)
     ACT->>NET: terraform plan
     ACT->>DB: planned + plan summary
     Note over WF: wait for a decision (timer: 72 h)
@@ -62,6 +64,8 @@ sequenceDiagram
     alt verification passed
         WF->>ACT: complete_change
         ACT->>DB: completed
+        WF->>ACT: record_in_inventory
+        ACT->>NB: name + journal entry
     else apply or verification failed
         WF->>ACT: rollback_change (compensation)
         ACT->>NET: restore previous state
@@ -75,7 +79,7 @@ Outcomes other than approval end the workflow early:
 | Event | Status | How |
 | --- | --- | --- |
 | Rejected or cancelled by a person | `rejected` / `cancelled` | Recorded by the API, then signalled; the workflow ends without touching the network |
-| The network refuses to plan the change | `rejected` (by `system`) | A permanent plan error (resource already exists, name not managed by the platform) or 5 failed attempts: `refuse_change` records the reason, the requester is notified, nothing is applied |
+| NetBox or the network refuses to plan the change | `rejected` (by `system`) | A broken inventory rule (`INV-xxx`, [ADR-0011](adr/0011-netbox-source-of-truth.md)), a permanent plan error (resource already exists, name not managed by the platform) or 5 failed attempts: `refuse_change` records the reason, the requester is notified, nothing is applied |
 | Nobody decides in time | `expired` | The deadline passes; `expire_if_undecided` expires the change only if it is still `planned` (an approval that won the race stands) |
 | Apply or verification fails | `rolled_back` | Compensation: the previous state is restored (Saga pattern) |
 | Rollback fails too | `rollback_failed` | The workflow ends and alerts: a person must step in (runbook) |
@@ -105,13 +109,14 @@ timeout even if the first attempt succeeded, so each one checks the current stat
 
 | Activity | Side effect | Retries | Non-retryable |
 | --- | --- | --- | --- |
-| `plan_change` | `terraform plan`, status `planned` | 5 attempts, backoff from 2 s | domain errors, provisioning errors |
+| `plan_change` | NetBox checks (if configured), then `terraform plan`, status `planned` | 5 attempts, backoff from 2 s | domain errors, inventory rule broken, permanent provisioning errors |
 | `refuse_change` | after a failed plan: status `rejected`, actor `system`, with the cause | unlimited | domain errors |
 | `resolve_decision` | reads the decision recorded by the API | unlimited, backoff capped at 1 min | domain errors |
 | `expire_if_undecided` | at the deadline: expires the change if it is still `planned`, otherwise returns the decision | unlimited, backoff capped at 1 min | domain errors |
 | `apply_change` | status `applying`, `terraform apply` | 3 attempts (apply converges, but a failing provider should not be hammered) | domain errors, provisioning errors |
 | `verify_change` | status `verifying`, post-change checks; a failed check **raises**, so the retry policy absorbs flaky checks | 3 attempts (checks can be flaky right after a change) | none |
 | `complete_change` | status `completed` | unlimited | domain errors |
+| `record_in_inventory` | after completion: name set or released in NetBox, journal entry (no-op without NetBox) | about a day (150 attempts, backoff capped at 10 min); on final failure the change stays live and an error is logged for a person to reconcile | NetBox rejecting the update |
 | `rollback_change` | restore the previous state, status `rolled_back` | 5 attempts; on final failure, `mark_rollback_failed` records `rollback_failed` | domain errors, provisioning errors |
 | `notify_requester` | message to the requester | 3 attempts; a failed notification never fails the change | domain errors |
 
@@ -126,6 +131,8 @@ The activities translate errors for Temporal, because only they know what an err
 | --- | --- | --- |
 | Business error (`DomainError`, `NotFoundError`) | invalid status transition | No: it would fail the same way every time |
 | Permanent provisioning error | permission denied, resource already exists | No |
+| Inventory rule broken, NetBox refusing the token or the payload | `INV-004`, HTTP 403, HTTP 400 | No |
+| NetBox unreachable or overloaded | timeout, HTTP 429 or 5xx | Yes |
 | Transient provisioning error | API throttled, timeout | Yes, with the activity's retry policy |
 | Anything else | database briefly unavailable | Yes |
 
@@ -183,6 +190,10 @@ imports the database or Terraform directly (enforced by import-linter):
   the plan ends with a fingerprint, the apply refuses a network that changed since the
   approval, verification is a plan that must show no change, rollback destroys or re-creates
   the resource. The workflow code is the same for both.
+- `NetworkInventory`: the source of truth (NetBox adapter, optional), read before the plan and
+  written after completion ([ADR-0011](adr/0011-netbox-source-of-truth.md)). Recording it is a
+  separate activity, added with `workflow.patched("record-in-inventory")`: workflows started
+  before it replay their old history unchanged (recordings `*-v3.json` cover the new path).
 - `ChangeOrchestrator`: used by the API to start the workflow of a validated change, to
   signal decisions and to query progress. Implemented with the Temporal client
   (`infrastructure/temporal.py`), which knows the workflow only by its name: the API process

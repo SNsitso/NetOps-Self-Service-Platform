@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from netops.application.change_requests import ChangeRequestService
-from netops.application.errors import NotFoundError, ProvisioningError
+from netops.application.errors import InventoryError, NotFoundError, ProvisioningError
 from netops.application.execution import ChangeExecutionService
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.change_request.policy import ChangePolicy
@@ -19,6 +19,7 @@ from tests.fakes import (
     BOB,
     FakeOrchestrator,
     FixedClock,
+    InMemoryInventory,
     InMemoryUnitOfWork,
     RecordingNotifier,
 )
@@ -330,3 +331,75 @@ def test_a_rollback_that_failed_mid_way_is_recorded_from_rolling_back(
     statuses = [h.to_status for h in requests.get(cr.id).history]
     assert statuses[-2:] == [S.ROLLING_BACK, S.ROLLBACK_FAILED]
     assert statuses.count(S.ROLLING_BACK) == 1
+
+
+class TestInventory:
+    """With a source of truth configured (ADR-0011)."""
+
+    @pytest.fixture
+    def netbox(self) -> InMemoryInventory:
+        inventory = InMemoryInventory("10.0.0.0/16")
+        inventory.add("10.0.0.5")
+        return inventory
+
+    @pytest.fixture
+    def execution(
+        self,
+        uow: InMemoryUnitOfWork,
+        network: FakeNetworkProvisioner,
+        netbox: InMemoryInventory,
+    ) -> ChangeExecutionService:
+        return ChangeExecutionService(
+            uow=uow,
+            clock=FixedClock(),
+            provisioner=network,
+            notifier=RecordingNotifier(),
+            inventory=netbox,
+        )
+
+    def test_a_change_the_inventory_refuses_is_never_planned(
+        self, execution: ChangeExecutionService, requests: ChangeRequestService
+    ) -> None:
+        cr = requests.submit(
+            ALICE,
+            action=ChangeAction.CREATE,
+            target=LbBackend.of("billing-tg", "10.0.0.99", 8080),
+            justification="Unknown host",
+        )
+        with pytest.raises(InventoryError, match="INV-004") as refused:
+            execution.plan(cr.id)
+        assert refused.value.transient is False
+        assert requests.get(cr.id).status is S.VALIDATED  # the workflow then refuses it
+
+    def test_a_completed_change_is_recorded(
+        self,
+        execution: ChangeExecutionService,
+        requests: ChangeRequestService,
+        cr: ChangeRequest,
+        netbox: InMemoryInventory,
+    ) -> None:
+        execution.record_in_inventory(cr.id)
+        assert netbox.journal == []  # not completed yet: nothing to record
+
+        approved(execution, requests, cr)
+        execution.apply(cr.id)
+        execution.verify(cr.id)
+        execution.complete(cr.id)
+        execution.record_in_inventory(cr.id)
+
+        [(address, note)] = netbox.journal
+        assert str(address) == "10.0.0.5"
+        assert "added to target group billing-tg" in note
+
+
+def test_without_an_inventory_nothing_is_checked_or_recorded(
+    execution: ChangeExecutionService, requests: ChangeRequestService
+) -> None:
+    cr = requests.submit(
+        ALICE,
+        action=ChangeAction.CREATE,
+        target=LbBackend.of("billing-tg", "192.168.1.1", 8080),
+        justification="No NetBox here",
+    )
+    assert "Plan" in execution.plan(cr.id)
+    execution.record_in_inventory(cr.id)  # no-op

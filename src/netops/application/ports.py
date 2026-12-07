@@ -16,6 +16,7 @@ from netops.application.identity import Principal
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.change_request.status import ChangeRequestStatus
 from netops.domain.change_request.target import ChangeTarget
+from netops.domain.shared.network import IPAddress, IPNetwork
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,3 +108,40 @@ class Notifier(Protocol):
     """Tells the requester how their change ended (log, e-mail, chat...)."""
 
     def notify(self, change_request: ChangeRequest, message: str) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class InventoryAddress:
+    """An IP address as the source of truth knows it."""
+
+    address: IPAddress
+    dns_name: str  # "" when the address has no name
+    status: str  # NetBox status: active, reserved, deprecated, dhcp, slaac...
+
+
+class NetworkInventory(Protocol):
+    """The source of truth for IP addresses and names (NetBox, ADR-0011).
+
+    Read before a change is planned (is this address known?), written after it is completed
+    (this name now points here). Raises InventoryError.
+    """
+
+    def prefix_of(self, address: IPAddress) -> IPNetwork | None:
+        """The most specific prefix that contains `address`, or None if none does."""
+        ...
+
+    def address(self, address: IPAddress) -> InventoryAddress | None: ...
+
+    def addresses_named(self, dns_name: str) -> list[InventoryAddress]: ...
+
+    def assign_dns_name(self, address: IPAddress, dns_name: str, *, note: str) -> None:
+        """Give `address` the name `dns_name`, creating the address if it is not recorded."""
+        ...
+
+    def release_dns_name(self, address: IPAddress, dns_name: str, *, note: str) -> None:
+        """Remove `dns_name` from `address` if it still has it; the address itself stays."""
+        ...
+
+    def annotate(self, address: IPAddress, note: str) -> None:
+        """Add a note to the history of `address` (NetBox journal), if it is recorded."""
+        ...

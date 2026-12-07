@@ -25,3 +25,4 @@ context, the options considered, the choice made and its consequences, both posi
 | [0008](0008-terraform-tested-without-a-cloud-emulator.md) | Terraform is tested with simulated providers; real applies only in a sandbox | Accepted |
 | [0009](0009-foundation-and-change-terraform-modules.md) | Foundation modules owned by the platform, one small module per kind of change | Accepted, amended by 0010 |
 | [0010](0010-terraform-runs-in-isolated-workspaces.md) | Each change runs in an isolated Terraform workspace with one state per managed resource | Accepted |
+| [0011](0011-netbox-source-of-truth.md) | NetBox is the source of truth for addresses and names, checked before the plan and updated after completion | Accepted |
