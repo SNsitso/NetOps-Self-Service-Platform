@@ -17,6 +17,7 @@ from netops.api.schemas import (
     ChangeRequestPage,
     Problem,
     Reason,
+    WorkflowProgressOut,
 )
 from netops.domain.change_request.status import ChangeRequestStatus
 from netops.domain.change_request.target import ChangeTarget
@@ -90,6 +91,20 @@ def get_change_request(
     change_request_id: UUID, principal: CurrentPrincipal, service: Service
 ) -> ChangeRequestOut:
     return ChangeRequestOut.from_domain(service.get(change_request_id))
+
+
+@router.get(
+    "/{change_request_id}/progress",
+    operation_id="getChangeRequestProgress",
+    summary="Where the change is in its workflow",
+    response_model=WorkflowProgressOut,
+    responses=problems(401, 404, 422, 503),
+)
+def get_change_request_progress(
+    change_request_id: UUID, principal: CurrentPrincipal, service: Service
+) -> WorkflowProgressOut:
+    progress = service.progress(change_request_id)
+    return WorkflowProgressOut.model_validate(progress, from_attributes=True)
 
 
 @router.post(

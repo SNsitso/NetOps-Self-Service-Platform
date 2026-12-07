@@ -10,7 +10,9 @@ from typing import Self
 from uuid import UUID
 
 from netops.application.api_keys import ApiKeyRecord
+from netops.application.errors import UnavailableError
 from netops.application.identity import Principal, Role
+from netops.application.orchestration import WorkflowProgress
 from netops.application.ports import Page
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.change_request.status import ChangeRequestStatus
@@ -147,3 +149,30 @@ class RecordingNotifier:
 
     def notify(self, change_request: ChangeRequest, message: str) -> None:
         self.sent.append((change_request.requester, message))
+
+
+class FakeOrchestrator:
+    """Records what the application asks of the workflow engine."""
+
+    def __init__(self) -> None:
+        self.started: list[UUID] = []
+        self.signalled: list[UUID] = []
+        self.progresses: dict[UUID, WorkflowProgress] = {}
+        self.down = False
+
+    def start(self, change_request_id: UUID) -> None:
+        self._check()
+        if change_request_id not in self.started:
+            self.started.append(change_request_id)
+
+    def decision_recorded(self, change_request_id: UUID) -> None:
+        self._check()
+        self.signalled.append(change_request_id)
+
+    def progress(self, change_request_id: UUID) -> WorkflowProgress | None:
+        self._check()
+        return self.progresses.get(change_request_id)
+
+    def _check(self) -> None:
+        if self.down:
+            raise UnavailableError("workflow engine unreachable")

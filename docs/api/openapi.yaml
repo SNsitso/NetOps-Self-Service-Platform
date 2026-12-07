@@ -156,6 +156,33 @@ paths:
         "422":
           $ref: "#/components/responses/Unprocessable"
 
+  /api/v1/change-requests/{change_request_id}/progress:
+    parameters:
+      - $ref: "#/components/parameters/ChangeRequestId"
+    get:
+      tags: [change-requests]
+      operationId: getChangeRequestProgress
+      summary: Where the change is in its workflow
+      description: |
+        Live view of the workflow that carries out the change: its stage and, while it waits
+        for a decision, the approval deadline. `404` if the change has no workflow (refused
+        by the policy, for example); `503` if the workflow engine cannot be reached.
+      responses:
+        "200":
+          description: The workflow progress.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/WorkflowProgress"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
   /api/v1/change-requests/{change_request_id}/approve:
     parameters:
       - $ref: "#/components/parameters/ChangeRequestId"
@@ -329,6 +356,12 @@ components:
             $ref: "#/components/schemas/Problem"
     Conflict:
       description: The change request is not in a status that allows this action.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unavailable:
+      description: A dependency (database or workflow engine) is unavailable.
       content:
         application/problem+json:
           schema:
@@ -509,6 +542,7 @@ components:
         - requester
         - approver
         - violations
+        - plan
         - created_at
         - updated_at
         - history
@@ -534,6 +568,9 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Violation"
+        plan:
+          description: What will change on the network (Terraform plan), once planned.
+          type: [string, "null"]
         created_at:
           type: string
           format: date-time
@@ -544,6 +581,18 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/StatusChange"
+
+    WorkflowProgress:
+      type: object
+      required: [stage, approval_deadline]
+      properties:
+        stage:
+          type: string
+          enum: [planning, awaiting_decision, applying, verifying, rolling_back, done]
+        approval_deadline:
+          description: Set once the plan is ready; the change expires if nobody decides by then.
+          type: [string, "null"]
+          format: date-time
 
     ChangeRequestPage:
       type: object

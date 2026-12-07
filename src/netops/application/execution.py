@@ -35,9 +35,12 @@ class ChangeExecutionService:
         self._notifier = notifier
 
     def plan(self, change_request_id: UUID) -> str:
+        """The plan, or "" if the change was cancelled before it could be planned."""
         change_request = self._read(change_request_id)
         if change_request.status is S.PLANNED and change_request.plan:
             return change_request.plan  # already planned: a retry, keep the plan approved on
+        if change_request.status is S.CANCELLED:
+            return ""  # the workflow reads the decision next and stops
         plan = self._provisioner.plan(change_request)
         self._update(
             change_request_id,
@@ -67,15 +70,19 @@ class ChangeExecutionService:
                 uow.commit()
             return change_request.status
 
-    def apply(self, change_request_id: UUID) -> None:
+    def apply(self, change_request_id: UUID) -> bool:
+        """Apply the change; False if it was cancelled after approval, before the apply."""
         # The status is committed before touching the network: if the worker dies during
         # the apply, the change request shows that the network may have been modified.
         # On a retry the status is already APPLYING and the apply runs again: Terraform
         # converges to the desired state, so applying twice is safe.
+        if self._read(change_request_id).status is S.CANCELLED:
+            return False
         change_request = self._update(
             change_request_id, lambda cr: cr.start_apply(at=self._clock.now()), unless=S.APPLYING
         )
         self._provisioner.apply(change_request)
+        return True
 
     def verify(self, change_request_id: UUID) -> bool:
         change_request = self._update(

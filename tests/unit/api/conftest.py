@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from netops.api.app import create_app
 from netops.application.change_requests import ChangeRequestService
 from netops.domain.change_request.policy import ChangePolicy
-from tests.fakes import FakeAuthenticator, FixedClock, InMemoryUnitOfWork
+from tests.fakes import FakeAuthenticator, FakeOrchestrator, FixedClock, InMemoryUnitOfWork
 
 FIREWALL: dict[str, Any] = {
     "kind": "firewall_rule",
@@ -34,8 +34,15 @@ def state() -> State:
 
 
 @pytest.fixture
-def client(uow: InMemoryUnitOfWork, state: State) -> TestClient:
-    service = ChangeRequestService(uow=uow, clock=FixedClock(), policy=ChangePolicy())
+def orchestrator() -> FakeOrchestrator:
+    return FakeOrchestrator()
+
+
+@pytest.fixture
+def client(uow: InMemoryUnitOfWork, state: State, orchestrator: FakeOrchestrator) -> TestClient:
+    service = ChangeRequestService(
+        uow=uow, clock=FixedClock(), policy=ChangePolicy(), orchestrator=orchestrator
+    )
     app = create_app(
         service=service, authenticator=FakeAuthenticator(), readiness=lambda: state.ready
     )

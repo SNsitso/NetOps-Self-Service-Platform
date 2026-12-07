@@ -283,3 +283,50 @@ def test_a_concurrent_write_is_a_409(
 
     assert response.status_code == 409
     assert response.json()["type"] == "/problems/conflict"
+
+
+class TestProgress:
+    def test_progress_of_a_running_workflow(
+        self, client: TestClient, submit: Submit, orchestrator: Any
+    ) -> None:
+        from datetime import UTC, datetime
+
+        from netops.application.orchestration import WorkflowProgress
+
+        cr_id = submit().json()["id"]
+        orchestrator.progresses[UUID(cr_id)] = WorkflowProgress(
+            "awaiting_decision", datetime(2026, 12, 10, 9, tzinfo=UTC)
+        )
+
+        response = client.get(f"/api/v1/change-requests/{cr_id}/progress", headers=as_user("bob"))
+        assert response.status_code == 200
+        assert response.json() == {
+            "stage": "awaiting_decision",
+            "approval_deadline": "2026-12-10T09:00:00Z",
+        }
+
+    def test_no_workflow_is_a_404(self, client: TestClient, submit: Submit) -> None:
+        cr_id = submit().json()["id"]
+        response = client.get(f"/api/v1/change-requests/{cr_id}/progress", headers=as_user("bob"))
+        assert response.status_code == 404
+
+    def test_workflow_engine_down_is_a_503(
+        self, client: TestClient, submit: Submit, orchestrator: Any
+    ) -> None:
+        cr_id = submit().json()["id"]
+        orchestrator.down = True
+        response = client.get(f"/api/v1/change-requests/{cr_id}/progress", headers=as_user("bob"))
+        assert response.status_code == 503
+        assert response.json()["type"] == "/problems/unavailable"
+
+    def test_the_plan_is_returned_for_the_approver(
+        self, client: TestClient, submit: Submit, uow: InMemoryUnitOfWork
+    ) -> None:
+        cr_id = submit().json()["id"]
+        assert (
+            client.get(f"/api/v1/change-requests/{cr_id}", headers=as_user("bob")).json()["plan"]
+            is None
+        )
+        mark_planned(uow, cr_id)
+        body = client.get(f"/api/v1/change-requests/{cr_id}", headers=as_user("bob")).json()
+        assert body["plan"] == PLAN
