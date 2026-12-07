@@ -22,6 +22,7 @@ from netops.infrastructure.config import DatabaseSettings
 from netops.infrastructure.db.api_key_store import SqlApiKeyStore
 from netops.infrastructure.db.engine import database_is_ready, make_engine, make_session_factory
 from netops.infrastructure.db.unit_of_work import SqlUnitOfWork
+from netops.infrastructure.notifications import LoggingNotifier
 from netops.infrastructure.provisioning.fake import FakeNetworkProvisioner
 
 
@@ -57,6 +58,7 @@ def build_execution_service(
         uow=lambda: SqlUnitOfWork(db.sessions),
         clock=SystemClock(),
         provisioner=provisioner or FakeNetworkProvisioner(),
+        notifier=LoggingNotifier(),
     )
 
 

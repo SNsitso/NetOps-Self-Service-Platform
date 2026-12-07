@@ -11,9 +11,11 @@ from datetime import timedelta
 from enum import StrEnum
 
 from temporalio import workflow
+from temporalio.common import RetryPolicy
+from temporalio.exceptions import ActivityError, FailureError
 
 with workflow.unsafe.imports_passed_through():
-    from netops.workflows.activities import ChangeActivities
+    from netops.workflows.activities import ChangeActivities, RollbackRequest
 
 TASK_QUEUE = "network-changes"
 DEFAULT_APPROVAL_TIMEOUT = timedelta(hours=72)
@@ -41,11 +43,22 @@ class Stage(StrEnum):
     AWAITING_DECISION = "awaiting_decision"
     APPLYING = "applying"
     VERIFYING = "verifying"
+    ROLLING_BACK = "rolling_back"
     DONE = "done"
 
 
 DATABASE_STEP = timedelta(seconds=30)
 TERRAFORM_STEP = timedelta(minutes=15)
+
+# Retry policies (docs/workflows.md). Non-retryable errors are flagged by the activities.
+DATABASE_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=1), maximum_interval=timedelta(minutes=1)
+)
+PLAN_RETRY = RetryPolicy(initial_interval=timedelta(seconds=2), maximum_attempts=5)
+APPLY_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=3)
+VERIFY_RETRY = RetryPolicy(initial_interval=timedelta(seconds=10), maximum_attempts=3)
+ROLLBACK_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=5)
+NOTIFY_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=3)
 
 
 @workflow.defn
@@ -60,31 +73,78 @@ class NetworkChangeWorkflow:
         cr_id = change.change_request_id
 
         await workflow.execute_activity_method(
-            ChangeActivities.plan_change, cr_id, start_to_close_timeout=TERRAFORM_STEP
+            ChangeActivities.plan_change,
+            cr_id,
+            start_to_close_timeout=TERRAFORM_STEP,
+            retry_policy=PLAN_RETRY,
         )
 
         decision = await self._wait_for_decision(
             cr_id, timedelta(seconds=change.approval_timeout_seconds)
         )
-        if decision != "approved":
-            return self._finish(decision)
+        if decision == "approved":
+            decision = await self._carry_out(cr_id)
+        await self._notify(cr_id)
+        self._stage = Stage.DONE
+        return decision
 
-        self._stage = Stage.APPLYING
+    async def _carry_out(self, cr_id: str) -> str:
+        """Apply and verify; on failure, compensate with a rollback (Saga pattern)."""
+        try:
+            self._stage = Stage.APPLYING
+            await workflow.execute_activity_method(
+                ChangeActivities.apply_change,
+                cr_id,
+                start_to_close_timeout=TERRAFORM_STEP,
+                retry_policy=APPLY_RETRY,
+            )
+            self._stage = Stage.VERIFYING
+            await workflow.execute_activity_method(
+                ChangeActivities.verify_change,
+                cr_id,
+                start_to_close_timeout=TERRAFORM_STEP,
+                retry_policy=VERIFY_RETRY,
+            )
+        except ActivityError as failure:
+            return await self._compensate(cr_id, f"{self._stage} failed: {_cause(failure)}")
+
         await workflow.execute_activity_method(
-            ChangeActivities.apply_change, cr_id, start_to_close_timeout=TERRAFORM_STEP
+            ChangeActivities.complete_change,
+            cr_id,
+            start_to_close_timeout=DATABASE_STEP,
+            retry_policy=DATABASE_RETRY,
         )
+        return "completed"
 
-        self._stage = Stage.VERIFYING
-        healthy = await workflow.execute_activity_method(
-            ChangeActivities.verify_change, cr_id, start_to_close_timeout=TERRAFORM_STEP
-        )
-        if not healthy:
-            return self._finish("verifying")  # rollback (Saga) comes with the error handling
+    async def _compensate(self, cr_id: str, reason: str) -> str:
+        self._stage = Stage.ROLLING_BACK
+        try:
+            await workflow.execute_activity_method(
+                ChangeActivities.rollback_change,
+                RollbackRequest(cr_id, reason),
+                start_to_close_timeout=TERRAFORM_STEP,
+                retry_policy=ROLLBACK_RETRY,
+            )
+        except ActivityError as failure:
+            await workflow.execute_activity_method(
+                ChangeActivities.mark_rollback_failed,
+                RollbackRequest(cr_id, f"rollback failed: {_cause(failure)}"),
+                start_to_close_timeout=DATABASE_STEP,
+                retry_policy=DATABASE_RETRY,
+            )
+            return "rollback_failed"
+        return "rolled_back"
 
-        await workflow.execute_activity_method(
-            ChangeActivities.complete_change, cr_id, start_to_close_timeout=DATABASE_STEP
-        )
-        return self._finish("completed")
+    async def _notify(self, cr_id: str) -> None:
+        try:
+            await workflow.execute_activity_method(
+                ChangeActivities.notify_requester,
+                cr_id,
+                start_to_close_timeout=DATABASE_STEP,
+                retry_policy=NOTIFY_RETRY,
+            )
+        except ActivityError:
+            workflow.logger.warning("could not notify the requester of %s", cr_id)
 
     async def _wait_for_decision(self, cr_id: str, timeout: timedelta) -> str:
         """Wait for a decision until the deadline; the database has the last word (ADR-0006)."""
@@ -104,10 +164,14 @@ class NetworkChangeWorkflow:
                     ChangeActivities.expire_if_undecided,
                     cr_id,
                     start_to_close_timeout=DATABASE_STEP,
+                    retry_policy=DATABASE_RETRY,
                 )
             self._decision_recorded = False
             decision = await workflow.execute_activity_method(
-                ChangeActivities.resolve_decision, cr_id, start_to_close_timeout=DATABASE_STEP
+                ChangeActivities.resolve_decision,
+                cr_id,
+                start_to_close_timeout=DATABASE_STEP,
+                retry_policy=DATABASE_RETRY,
             )
         return decision
 
@@ -120,6 +184,8 @@ class NetworkChangeWorkflow:
     def progress(self) -> Progress:
         return Progress(stage=self._stage.value, approval_deadline=self._deadline)
 
-    def _finish(self, status: str) -> str:
-        self._stage = Stage.DONE
-        return status
+
+def _cause(failure: ActivityError) -> str:
+    """The message of the error raised in the activity, without Temporal's wrapping."""
+    cause = failure.cause
+    return cause.message if isinstance(cause, FailureError) else str(failure)

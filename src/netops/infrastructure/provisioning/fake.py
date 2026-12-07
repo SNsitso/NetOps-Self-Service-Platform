@@ -2,13 +2,22 @@
 
 It prints plans in Terraform's format, with the AWS resources the real modules will manage,
 and keeps the "network" in memory so that verification and rollback behave sensibly.
+
+Failures can be simulated for demos and tests by putting a marker in the justification:
+
+- `[simulate:flaky-apply]`: the first two apply attempts fail with a transient error
+- `[simulate:apply-failure]`: apply fails for good (provider refuses the change)
+- `[simulate:verify-failure]`: the change is applied but verification fails
+- `[simulate:rollback-failure]`: like verify-failure, and the rollback fails too
 """
 
 from __future__ import annotations
 
 import re
 import threading
+from collections import Counter
 
+from netops.application.errors import ProvisioningError
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.change_request.target import ChangeAction, ChangeTarget
 from netops.domain.dns.record import DnsRecord
@@ -60,6 +69,7 @@ class FakeNetworkProvisioner:
     def __init__(self) -> None:
         self.resources: set[tuple[str, ...]] = set()
         self._lock = threading.Lock()  # activities run in a thread pool
+        self._attempts: Counter[str] = Counter()
 
     def plan(self, change_request: ChangeRequest) -> str:
         kind, name, attributes = _resource(change_request.target)
@@ -83,6 +93,14 @@ class FakeNetworkProvisioner:
         )
 
     def apply(self, change_request: ChangeRequest) -> None:
+        if _simulates(change_request, "apply-failure"):
+            raise ProvisioningError("InvalidPermission.Duplicate: the rule already exists")
+        if _simulates(change_request, "flaky-apply"):
+            with self._lock:
+                self._attempts[str(change_request.id)] += 1
+                attempt = self._attempts[str(change_request.id)]
+            if attempt <= 2:
+                raise ProvisioningError("RequestLimitExceeded: API throttled", transient=True)
         key = self._key(change_request)
         with self._lock:
             if change_request.action is ChangeAction.CREATE:
@@ -91,10 +109,16 @@ class FakeNetworkProvisioner:
                 self.resources.discard(key)
 
     def verify(self, change_request: ChangeRequest) -> bool:
+        if _simulates(change_request, "verify-failure") or _simulates(
+            change_request, "rollback-failure"
+        ):
+            return False
         present = self._key(change_request) in self.resources
         return present if change_request.action is ChangeAction.CREATE else not present
 
     def rollback(self, change_request: ChangeRequest) -> None:
+        if _simulates(change_request, "rollback-failure"):
+            raise ProvisioningError("state lock held by another process")
         key = self._key(change_request)
         with self._lock:
             if change_request.action is ChangeAction.CREATE:
@@ -109,3 +133,7 @@ class FakeNetworkProvisioner:
 
 def _quote(value: str) -> str:
     return value if value.startswith(("[", "data.")) else f'"{value}"'
+
+
+def _simulates(change_request: ChangeRequest, failure: str) -> bool:
+    return f"[simulate:{failure}]" in change_request.justification

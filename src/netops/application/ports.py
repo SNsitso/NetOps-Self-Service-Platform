@@ -100,3 +100,9 @@ class NetworkProvisioner(Protocol):
     def rollback(self, change_request: ChangeRequest) -> None:
         """Restore the state that existed before `apply`."""
         ...
+
+
+class Notifier(Protocol):
+    """Tells the requester how their change ended (log, e-mail, chat...)."""
+
+    def notify(self, change_request: ChangeRequest, message: str) -> None: ...

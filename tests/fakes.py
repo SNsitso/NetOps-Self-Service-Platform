@@ -139,3 +139,11 @@ class InMemoryApiKeyStore:
 
     def all(self) -> list[ApiKeyRecord]:
         return list(self.records.values())
+
+
+class RecordingNotifier:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+
+    def notify(self, change_request: ChangeRequest, message: str) -> None:
+        self.sent.append((change_request.requester, message))
