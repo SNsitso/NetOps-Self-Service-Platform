@@ -1,0 +1,620 @@
+openapi: 3.1.0
+info:
+  title: NetOps Self-Service Platform API
+  version: 1.0.0
+  summary: Request, approve and follow network changes in self-service.
+  description: |
+    Employees submit network changes (firewall rule, DNS record, load balancer backend).
+    Every change is checked against the platform policy, planned with Terraform, approved
+    by a second person, applied, verified and rolled back automatically if verification fails.
+
+    This contract is written **before** the code (API-first). The implementation is tested
+    against it: an endpoint that drifts from this file fails the build.
+
+    Errors use Problem Details for HTTP APIs (RFC 9457, `application/problem+json`).
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:8000
+    description: Local development
+tags:
+  - name: change-requests
+    description: Submit, follow, approve, reject and cancel network changes.
+  - name: health
+    description: Liveness and readiness probes for Kubernetes.
+security:
+  - apiKey: []
+
+paths:
+  /api/v1/change-requests:
+    post:
+      tags: [change-requests]
+      operationId: submitChangeRequest
+      summary: Submit a network change
+      description: |
+        Requires the `requester` role. The requester is the caller identified by the API key,
+        never a field of the body.
+
+        The change is checked against the platform policy straight away:
+
+        - `201`: the change is valid (`status: validated`) and moves on to planning;
+        - `422` with `type` ending in `policy-violation`: the change breaks one or more rules.
+          It is still recorded (`status: invalid`) for the audit trail; its id is returned in
+          `change_request_id` and every violation is listed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeRequestCreate"
+            examples:
+              firewall:
+                summary: Open HTTPS from an internal network
+                value:
+                  action: create
+                  justification: Billing frontend must reach the payments API over HTTPS
+                  target:
+                    kind: firewall_rule
+                    security_group: payments-api
+                    direction: ingress
+                    protocol: tcp
+                    ports: "443"
+                    peer: 10.20.0.0/16
+                    description: billing frontend
+              dns:
+                summary: Create an A record
+                value:
+                  action: create
+                  justification: New internal endpoint for the billing service
+                  target:
+                    kind: dns_record
+                    zone: internal.example.com
+                    name: billing
+                    type: A
+                    value: 10.20.0.10
+                    ttl: 300
+      responses:
+        "201":
+          description: Change request accepted by the policy.
+          headers:
+            Location:
+              description: URL of the new change request.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+    get:
+      tags: [change-requests]
+      operationId: listChangeRequests
+      summary: List change requests
+      description: Newest first. Any authenticated caller may list change requests.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ChangeRequestStatus"
+        - name: kind
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/TargetKind"
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: A page of change requests.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequestPage"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+
+  /api/v1/change-requests/{change_request_id}:
+    parameters:
+      - $ref: "#/components/parameters/ChangeRequestId"
+    get:
+      tags: [change-requests]
+      operationId: getChangeRequest
+      summary: Get one change request with its full history
+      responses:
+        "200":
+          description: The change request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/change-requests/{change_request_id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/ChangeRequestId"
+    post:
+      tags: [change-requests]
+      operationId: approveChangeRequest
+      summary: Approve a planned change
+      description: |
+        Requires the `approver` role. The approver must be a different person from the
+        requester (four-eyes principle), otherwise `403`. Only a `planned` change can be
+        approved, otherwise `409`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApprovalDecision"
+      responses:
+        "200":
+          description: The approved change request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/change-requests/{change_request_id}/reject:
+    parameters:
+      - $ref: "#/components/parameters/ChangeRequestId"
+    post:
+      tags: [change-requests]
+      operationId: rejectChangeRequest
+      summary: Reject a planned change
+      description: Requires the `approver` role and a reason. Same rules as approve.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Reason"
+      responses:
+        "200":
+          description: The rejected change request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+
+  /api/v1/change-requests/{change_request_id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/ChangeRequestId"
+    post:
+      tags: [change-requests]
+      operationId: cancelChangeRequest
+      summary: Cancel a change that has not started yet
+      description: |
+        The requester can cancel their own change; an approver can cancel any change.
+        Possible until the change starts applying, otherwise `409`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Reason"
+      responses:
+        "200":
+          description: The cancelled change request.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChangeRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Unprocessable"
+
+  /health/live:
+    get:
+      tags: [health]
+      operationId: liveness
+      summary: The process is running
+      security: []
+      responses:
+        "200":
+          description: Alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+
+  /health/ready:
+    get:
+      tags: [health]
+      operationId: readiness
+      summary: The process can serve traffic (database reachable)
+      security: []
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: A dependency is unavailable.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+
+components:
+  securitySchemes:
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Personal API key. Each key belongs to one person and carries their roles.
+
+  parameters:
+    ChangeRequestId:
+      name: change_request_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Unauthorized:
+      description: Missing or unknown API key.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: The caller lacks the role, or is not allowed to act on this change.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: No change request with this id.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: The change request is not in a status that allows this action.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Unprocessable:
+      description: The body is malformed (`validation-error`) or breaks the policy (`policy-violation`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    ChangeRequestStatus:
+      type: string
+      enum:
+        - submitted
+        - invalid
+        - validated
+        - planned
+        - approved
+        - rejected
+        - expired
+        - cancelled
+        - applying
+        - verifying
+        - completed
+        - rolling_back
+        - rolled_back
+        - rollback_failed
+
+    ChangeAction:
+      type: string
+      enum: [create, delete]
+
+    TargetKind:
+      type: string
+      enum: [firewall_rule, dns_record, lb_backend]
+
+    FirewallRule:
+      type: object
+      additionalProperties: false
+      required: [kind, security_group, direction, protocol, peer]
+      properties:
+        kind:
+          const: firewall_rule
+        security_group:
+          type: string
+          pattern: "^[a-z][a-z0-9-]{1,61}[a-z0-9]$"
+        direction:
+          type: string
+          enum: [ingress, egress]
+        protocol:
+          type: string
+          enum: [tcp, udp, icmp, all]
+        ports:
+          description: Single port or inclusive range, required for tcp and udp only.
+          type: [string, "null"]
+          pattern: "^[0-9]{1,5}(-[0-9]{1,5})?$"
+          examples: ["443", "8000-8080"]
+        peer:
+          description: Source (ingress) or destination (egress) network in CIDR notation.
+          type: string
+          examples: ["10.20.0.0/16"]
+        description:
+          type: string
+          maxLength: 255
+          default: ""
+
+    DnsRecord:
+      type: object
+      additionalProperties: false
+      required: [kind, zone, name, type, value]
+      properties:
+        kind:
+          const: dns_record
+        zone:
+          type: string
+          examples: [internal.example.com]
+        name:
+          description: Record name relative to the zone, or `@` for the zone apex.
+          type: string
+          examples: [billing]
+        type:
+          type: string
+          enum: [A, AAAA, CNAME]
+        value:
+          type: string
+          examples: [10.20.0.10]
+        ttl:
+          type: integer
+          minimum: 60
+          maximum: 86400
+          default: 300
+
+    LbBackend:
+      type: object
+      additionalProperties: false
+      required: [kind, target_group, address, port]
+      properties:
+        kind:
+          const: lb_backend
+        target_group:
+          type: string
+          pattern: "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,30}[A-Za-z0-9])?$"
+        address:
+          type: string
+          examples: [10.20.0.10]
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+
+    Target:
+      oneOf:
+        - $ref: "#/components/schemas/FirewallRule"
+        - $ref: "#/components/schemas/DnsRecord"
+        - $ref: "#/components/schemas/LbBackend"
+      discriminator:
+        propertyName: kind
+        mapping:
+          firewall_rule: "#/components/schemas/FirewallRule"
+          dns_record: "#/components/schemas/DnsRecord"
+          lb_backend: "#/components/schemas/LbBackend"
+
+    ChangeRequestCreate:
+      type: object
+      additionalProperties: false
+      required: [action, target, justification]
+      properties:
+        action:
+          $ref: "#/components/schemas/ChangeAction"
+        target:
+          $ref: "#/components/schemas/Target"
+        justification:
+          type: string
+          minLength: 10
+          maxLength: 1000
+
+    Violation:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          examples: [FW-001]
+        message:
+          type: string
+
+    StatusChange:
+      type: object
+      required: [from_status, to_status, at, actor]
+      properties:
+        from_status:
+          oneOf:
+            - $ref: "#/components/schemas/ChangeRequestStatus"
+            - type: "null"
+        to_status:
+          $ref: "#/components/schemas/ChangeRequestStatus"
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+        reason:
+          type: [string, "null"]
+
+    ChangeRequest:
+      type: object
+      required:
+        - id
+        - kind
+        - action
+        - target
+        - justification
+        - status
+        - requester
+        - approver
+        - violations
+        - created_at
+        - updated_at
+        - history
+      properties:
+        id:
+          type: string
+          format: uuid
+        kind:
+          $ref: "#/components/schemas/TargetKind"
+        action:
+          $ref: "#/components/schemas/ChangeAction"
+        target:
+          $ref: "#/components/schemas/Target"
+        justification:
+          type: string
+        status:
+          $ref: "#/components/schemas/ChangeRequestStatus"
+        requester:
+          type: string
+        approver:
+          type: [string, "null"]
+        violations:
+          type: array
+          items:
+            $ref: "#/components/schemas/Violation"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        history:
+          type: array
+          items:
+            $ref: "#/components/schemas/StatusChange"
+
+    ChangeRequestPage:
+      type: object
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ChangeRequest"
+        total:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+        offset:
+          type: integer
+
+    ApprovalDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        comment:
+          type: [string, "null"]
+          maxLength: 1000
+
+    Reason:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+
+    Problem:
+      description: Problem Details for HTTP APIs (RFC 9457).
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          examples: [https://netops.example.com/problems/policy-violation]
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        change_request_id:
+          description: Set for policy violations; the refused request is kept for the audit trail.
+          type: string
+          format: uuid
+        violations:
+          description: Set for policy violations.
+          type: array
+          items:
+            $ref: "#/components/schemas/Violation"
+        errors:
+          description: Set for validation errors; one entry per invalid field.
+          type: array
+          items:
+            type: object
+            required: [field, message]
+            properties:
+              field:
+                type: string
+              message:
+                type: string
