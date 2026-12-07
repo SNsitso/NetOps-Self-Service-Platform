@@ -460,6 +460,9 @@ changes get planned).
 
 The API reads its database settings from `NETOPS_DB_*` environment variables (or `.env`):
 `NETOPS_DB_PASSWORD` is required; host, port, name and user default to the local stack.
+`http://localhost:8000/` opens the portal. Swagger UI, ReDoc and `openapi.json` are served
+while `NETOPS_API_DOCS` is `true` (the default); production can switch them off with
+`NETOPS_API_DOCS=false` (the contract stays in [`docs/api/openapi.yaml`](docs/api/openapi.yaml)).
 
 | Command | Effect |
 | --- | --- |

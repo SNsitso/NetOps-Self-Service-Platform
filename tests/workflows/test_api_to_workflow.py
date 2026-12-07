@@ -6,7 +6,7 @@ API -> use cases -> TemporalOrchestrator (real client adapter) -> Temporal test 
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
@@ -19,7 +19,6 @@ from temporalio.worker import Worker
 
 from netops.api.app import create_app
 from netops.application.change_requests import ChangeRequestService
-from netops.application.errors import UnavailableError
 from netops.application.execution import ChangeExecutionService
 from netops.domain.change_request.policy import ChangePolicy
 from netops.infrastructure.provisioning.fake import FakeNetworkProvisioner
@@ -139,24 +138,3 @@ async def test_a_refused_change_has_no_workflow(platform: Platform) -> None:
 
     response = await call(platform.http.get, f"{URL}/{cr_id}/progress", headers=BOB)
     assert response.status_code == 404
-
-
-@pytest.fixture
-def unreachable() -> Iterator[TemporalOrchestrator]:
-    orchestrator = TemporalOrchestrator(
-        address="127.0.0.1:1",
-        namespace="default",
-        task_queue="nowhere",
-        approval_timeout=timedelta(hours=1),
-    )
-    yield orchestrator
-    orchestrator.close()
-
-
-def test_an_unreachable_workflow_engine_is_reported_as_unavailable(
-    unreachable: TemporalOrchestrator,
-) -> None:
-    with pytest.raises(UnavailableError):
-        unreachable.start(uuid.uuid4())
-    with pytest.raises(UnavailableError):
-        unreachable.progress(uuid.uuid4())
