@@ -80,3 +80,15 @@ class TerraformSettings(BaseSettings):
     state_dir: Path = Path(".terraform-states")
     foundation_state_key: str = "foundation/sandbox.tfstate"
     foundation_state_path: Path = Path("infra/terraform/envs/sandbox/terraform.tfstate")
+
+
+class NetBoxSettings(BaseSettings):
+    """The source of truth (ADR-0011). No URL: no inventory, nothing is checked or recorded."""
+
+    model_config = SettingsConfigDict(env_prefix="NETOPS_NETBOX_", env_file=".env", extra="ignore")
+
+    url: str | None = None
+    # A dedicated, least-privilege token (read IPAM, write IP addresses and journal entries).
+    token: SecretStr | None = None
+    timeout_seconds: float = 10.0
+    verify_tls: bool = True

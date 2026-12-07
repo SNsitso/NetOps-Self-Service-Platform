@@ -1,0 +1,82 @@
+# NetBox, the source of truth for IP addresses and DNS names (ADR-0011). Optional.
+# Separate project: the main stack runs without it, and its data lives in its own volumes.
+#
+#   make netbox-up     # start (first start: about 2 minutes of database migrations)
+#   make netbox-seed   # demo prefixes and hosts matching the sandbox foundation
+#   make netbox-down   # stop (data is kept)
+#
+# Web UI and API: http://localhost:8081 (admin / NETBOX_SUPERUSER_PASSWORD).
+# No NetBox worker: the platform only uses the REST API, not background jobs or webhooks.
+
+name: netops-netbox
+
+x-netbox-env: &netbox-env
+  DB_HOST: netbox-postgres
+  DB_NAME: netbox
+  DB_USER: netbox
+  DB_PASSWORD: ${NETBOX_DB_PASSWORD:?set NETBOX_DB_PASSWORD in .env}
+  REDIS_HOST: netbox-valkey
+  REDIS_CACHE_HOST: netbox-valkey
+  SECRET_KEY: ${NETBOX_SECRET_KEY:?set NETBOX_SECRET_KEY in .env (50+ characters)}
+  # Enables v2 API tokens (nbt_...), stored as salted digests
+  API_TOKEN_PEPPER_1: ${NETBOX_API_TOKEN_PEPPER:?set NETBOX_API_TOKEN_PEPPER in .env (50+ characters)}
+  SKIP_SUPERUSER: "false"
+  SUPERUSER_NAME: admin
+  SUPERUSER_EMAIL: admin@example.com
+  SUPERUSER_PASSWORD: ${NETBOX_SUPERUSER_PASSWORD:?set NETBOX_SUPERUSER_PASSWORD in .env}
+  # v2 token of the local admin: nbt_<key>.<token>, used by the platform in development only
+  SUPERUSER_API_KEY: ${NETBOX_API_KEY:?set NETBOX_API_KEY in .env (12 letters or digits)}
+  SUPERUSER_API_TOKEN: ${NETBOX_API_TOKEN:?set NETBOX_API_TOKEN in .env (40 letters or digits)}
+
+services:
+  netbox-postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: netbox
+      POSTGRES_USER: netbox
+      POSTGRES_PASSWORD: ${NETBOX_DB_PASSWORD:?set NETBOX_DB_PASSWORD in .env}
+    volumes:
+      - netbox-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U netbox"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  netbox-valkey:
+    image: valkey/valkey:9.1-alpine
+    restart: unless-stopped
+    # Cache and job queue only: nothing to persist
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  netbox:
+    image: netboxcommunity/netbox:v4.6.10
+    restart: unless-stopped
+    depends_on:
+      netbox-postgres:
+        condition: service_healthy
+      netbox-valkey:
+        condition: service_healthy
+    environment: *netbox-env
+    ports:
+      # Bound to localhost only, and not 8080 (often taken by other dev tools)
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - netbox-media:/opt/netbox/netbox/media
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/login/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # Migrations run at every start-up: the first one takes a while
+      start_period: 600s
+
+volumes:
+  netbox-postgres-data:
+  netbox-media:

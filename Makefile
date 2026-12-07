@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration record-histories lint format check tf-fmt tf-validate tf-test tf-check sandbox-up sandbox-down
+.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration record-histories lint format check tf-fmt tf-validate tf-test tf-check sandbox-up sandbox-down netbox-up netbox-down netbox-seed
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -24,6 +24,18 @@ reset: ## DELETE all local data (volumes), then start from scratch
 	@read -p "This deletes all local databases. Continue? [y/N] " ans && [ "$$ans" = y ]
 	docker compose down -v
 	docker compose up -d --wait
+
+## --- NetBox (optional source of truth, ADR-0011) ---
+NETBOX_COMPOSE := docker compose -f docker-compose.netbox.yml
+
+netbox-up: ## Start NetBox on http://localhost:8081 (first start: a few minutes of migrations)
+	$(NETBOX_COMPOSE) up -d --wait --wait-timeout 900
+
+netbox-down: ## Stop NetBox (data is kept)
+	$(NETBOX_COMPOSE) down
+
+netbox-seed: ## Load the demo prefixes and hosts that match the sandbox VPC
+	uv run python scripts/seed_netbox.py
 
 ## --- Application ---
 migrate: ## Apply database migrations (alembic upgrade head)

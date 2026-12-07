@@ -6,7 +6,9 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from netops.application.change_requests import ChangeRequestService
+from netops.application.errors import InventoryError
 from netops.application.execution import ChangeExecutionService
+from netops.application.ports import NetworkInventory
 from netops.domain.change_request.policy import ChangePolicy
 from netops.domain.change_request.target import ChangeAction
 from netops.domain.load_balancer.backend import LbBackend
@@ -17,12 +19,15 @@ from tests.fakes import (
     BOB,
     FakeOrchestrator,
     FixedClock,
+    InMemoryInventory,
     InMemoryUnitOfWork,
     RecordingNotifier,
 )
 
 
-def setup(justification: str = "Scale out billing") -> tuple[ChangeActivities, str]:
+def setup(
+    justification: str = "Scale out billing", inventory: NetworkInventory | None = None
+) -> tuple[ChangeActivities, str]:
     uow = InMemoryUnitOfWork()
     requests = ChangeRequestService(
         uow=uow, clock=FixedClock(), policy=ChangePolicy(), orchestrator=FakeOrchestrator()
@@ -32,6 +37,7 @@ def setup(justification: str = "Scale out billing") -> tuple[ChangeActivities, s
         clock=FixedClock(),
         provisioner=FakeNetworkProvisioner(),
         notifier=RecordingNotifier(),
+        inventory=inventory,
     )
     cr = requests.submit(
         ALICE,
@@ -40,8 +46,9 @@ def setup(justification: str = "Scale out billing") -> tuple[ChangeActivities, s
         justification=justification,
     )
     activities = ChangeActivities(execution)
-    activities.plan_change(str(cr.id))
-    requests.approve(BOB, cr.id)
+    if inventory is None:
+        activities.plan_change(str(cr.id))
+        requests.approve(BOB, cr.id)
     return activities, str(cr.id)
 
 
@@ -92,6 +99,7 @@ def test_the_full_happy_path_through_the_activities() -> None:
     activities.apply_change(cr_id)
     activities.verify_change(cr_id)
     activities.complete_change(cr_id)
+    activities.record_in_inventory(cr_id)
     activities.notify_requester(cr_id)
 
 
@@ -122,7 +130,28 @@ def test_refuse_change_records_the_refusal() -> None:
     )
     activities = ChangeActivities(execution)
 
-    activities.refuse_change(RefusalRequest(str(cr.id), "The network refused to plan this change"))
+    activities.refuse_change(RefusalRequest(str(cr.id), "This change cannot be planned"))
 
     assert requests.get(cr.id).status.value == "rejected"
     assert activities.refuse_change in activities.all()
+
+
+class NetBoxDown(InMemoryInventory):
+    def address(self, address: object) -> None:
+        raise InventoryError("NetBox did not answer in time", transient=True)
+
+
+def test_an_inventory_refusal_is_not_retried() -> None:
+    activities, cr_id = setup(inventory=InMemoryInventory("10.0.0.0/16"))  # 10.0.0.5 unknown
+    with pytest.raises(ApplicationError) as error:
+        activities.plan_change(cr_id)
+    assert error.value.non_retryable
+    assert error.value.type == "InventoryError"
+    assert "INV-004" in str(error.value)
+
+
+def test_an_unreachable_inventory_is_retried() -> None:
+    activities, cr_id = setup(inventory=NetBoxDown())
+    with pytest.raises(ApplicationError) as error:
+        activities.plan_change(cr_id)
+    assert not error.value.non_retryable

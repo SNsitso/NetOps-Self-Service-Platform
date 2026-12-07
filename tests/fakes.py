@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address, ip_network
 from types import TracebackType
 from typing import Self
 from uuid import UUID
@@ -13,10 +14,11 @@ from netops.application.api_keys import ApiKeyRecord
 from netops.application.errors import UnavailableError
 from netops.application.identity import Principal, Role
 from netops.application.orchestration import WorkflowProgress
-from netops.application.ports import Page
+from netops.application.ports import InventoryAddress, Page
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.change_request.status import ChangeRequestStatus
 from netops.domain.change_request.target import ChangeTarget
+from netops.domain.shared.network import IPAddress, IPNetwork
 
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
 PLAN = "Plan: 1 to add, 0 to change, 0 to destroy."
@@ -179,3 +181,43 @@ class FakeOrchestrator:
     def _check(self) -> None:
         if self.down:
             raise UnavailableError("workflow engine unreachable")
+
+
+class InMemoryInventory:
+    """A tiny NetBox: prefixes, addresses with a name and a status, and a journal."""
+
+    def __init__(self, *prefixes: str) -> None:
+        self.prefixes: list[IPNetwork] = [ip_network(p) for p in prefixes]
+        self.addresses: dict[IPAddress, InventoryAddress] = {}
+        self.journal: list[tuple[IPAddress, str]] = []
+
+    def add(self, address: str, *, dns_name: str = "", status: str = "active") -> None:
+        ip = ip_address(address)
+        self.addresses[ip] = InventoryAddress(ip, dns_name, status)
+
+    def prefix_of(self, address: IPAddress) -> IPNetwork | None:
+        matches = [p for p in self.prefixes if p.version == address.version and address in p]
+        return max(matches, key=lambda p: p.prefixlen, default=None)
+
+    def address(self, address: IPAddress) -> InventoryAddress | None:
+        return self.addresses.get(address)
+
+    def addresses_named(self, dns_name: str) -> list[InventoryAddress]:
+        return [a for a in self.addresses.values() if a.dns_name == dns_name]
+
+    def assign_dns_name(self, address: IPAddress, dns_name: str, *, note: str) -> None:
+        known = self.addresses.get(address)
+        if known is None or known.dns_name != dns_name:
+            status = known.status if known else "active"
+            self.addresses[address] = InventoryAddress(address, dns_name, status)
+            self.journal.append((address, note))
+
+    def release_dns_name(self, address: IPAddress, dns_name: str, *, note: str) -> None:
+        known = self.addresses.get(address)
+        if known is not None and known.dns_name == dns_name:
+            self.addresses[address] = replace(known, dns_name="")
+            self.journal.append((address, note))
+
+    def annotate(self, address: IPAddress, note: str) -> None:
+        if address in self.addresses and (address, note) not in self.journal:
+            self.journal.append((address, note))

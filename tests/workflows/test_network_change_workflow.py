@@ -87,6 +87,10 @@ class FakeActivities:
         async def complete_change(cr_id: str) -> None:
             self._run("complete")
 
+        @activity.defn(name="record_in_inventory")
+        async def record_in_inventory(cr_id: str) -> None:
+            self._run("inventory")
+
         @activity.defn(name="rollback_change")
         async def rollback_change(request: RollbackRequest) -> None:
             self.rollback_reason = request.reason
@@ -112,6 +116,7 @@ class FakeActivities:
             apply_change,
             verify_change,
             complete_change,
+            record_in_inventory,
             rollback_change,
             mark_rollback_failed,
             refuse_change,
@@ -166,7 +171,15 @@ class TestHappyPath:
             await handle.signal(NetworkChangeWorkflow.decision_recorded)
 
             assert await handle.result() == "completed"
-            assert fake.calls == ["plan", "resolve", "apply", "verify", "complete", "notify"]
+            assert fake.calls == [
+                "plan",
+                "resolve",
+                "apply",
+                "verify",
+                "complete",
+                "inventory",
+                "notify",
+            ]
             assert (await handle.query(NetworkChangeWorkflow.progress)).stage == "done"
 
     async def test_a_second_workflow_for_the_same_change_is_refused(
@@ -201,7 +214,7 @@ class TestPlanRefused:
             assert await handle.result() == "rejected"
         assert fake.calls == ["plan", "refuse", "notify"]
         assert fake.refusal_reason == (
-            "The network refused to plan this change: "
+            "This change cannot be planned: "
             "security group 'billing-old' is not managed by the platform"
         )
 
@@ -266,7 +279,15 @@ class TestApprovalDeadline:
         worker, handle = await start(env, fake, approval_timeout=timedelta(minutes=5))
         async with worker:
             assert await handle.result() == "completed"
-            assert fake.calls == ["plan", "expire", "apply", "verify", "complete", "notify"]
+            assert fake.calls == [
+                "plan",
+                "expire",
+                "apply",
+                "verify",
+                "complete",
+                "inventory",
+                "notify",
+            ]
 
     async def test_a_spurious_signal_does_not_restart_the_countdown(
         self, env: WorkflowEnvironment
@@ -354,3 +375,21 @@ async def test_a_change_cancelled_after_approval_is_not_applied(env: WorkflowEnv
 
     assert await run_approved(env, fake) == "cancelled"
     assert "verify" not in fake.calls and "rollback" not in fake.calls
+
+
+class TestInventory:
+    async def test_netbox_refusing_the_update_never_undoes_a_live_change(
+        self, env: WorkflowEnvironment
+    ) -> None:
+        fake = FakeActivities(
+            decisions=["approved"],
+            inventory=fails("NetBox rejected the address", retryable=False),
+        )
+        assert await run_approved(env, fake) == "completed"
+        assert "rollback" not in fake.calls
+        assert fake.calls[-2:] == ["inventory", "notify"]
+
+    async def test_netbox_down_for_a_while_is_retried(self, env: WorkflowEnvironment) -> None:
+        fake = FakeActivities(decisions=["approved"], inventory=fails("NetBox timed out", times=3))
+        assert await run_approved(env, fake) == "completed"
+        assert fake.attempts["inventory"] == 4

@@ -12,8 +12,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from uuid import UUID
 
-from netops.application.errors import NotFoundError
-from netops.application.ports import Clock, NetworkProvisioner, Notifier, UnitOfWork
+from netops.application.errors import InventoryError, NotFoundError
+from netops.application.inventory import InventoryGuard
+from netops.application.ports import (
+    Clock,
+    NetworkInventory,
+    NetworkProvisioner,
+    Notifier,
+    UnitOfWork,
+)
 from netops.domain.change_request.change_request import ChangeRequest
 from netops.domain.change_request.status import ChangeRequestStatus
 
@@ -28,11 +35,14 @@ class ChangeExecutionService:
         clock: Clock,
         provisioner: NetworkProvisioner,
         notifier: Notifier,
+        inventory: NetworkInventory | None = None,
     ) -> None:
         self._uow = uow
         self._clock = clock
         self._provisioner = provisioner
         self._notifier = notifier
+        # None: no source of truth configured, nothing is checked or recorded
+        self._inventory = InventoryGuard(inventory) if inventory is not None else None
 
     def plan(self, change_request_id: UUID) -> str:
         """The plan, or "" if the change was cancelled before it could be planned."""
@@ -41,6 +51,12 @@ class ChangeExecutionService:
             return change_request.plan  # already planned: a retry, keep the plan approved on
         if change_request.status is S.CANCELLED:
             return ""  # the workflow reads the decision next and stops
+        if self._inventory is not None:
+            # Checked when the change is about to be planned, not when it is submitted: the
+            # API keeps working when NetBox is down, and the check sees the latest inventory.
+            violations = self._inventory.violations(change_request)
+            if violations:
+                raise InventoryError("; ".join(str(v) for v in violations))
         plan = self._provisioner.plan(change_request)
         self._update(
             change_request_id,
@@ -50,7 +66,7 @@ class ChangeExecutionService:
         return plan
 
     def refuse_plan(self, change_request_id: UUID, *, reason: str) -> None:
-        """The network refused to plan the change: the platform rejects it (actor: system)."""
+        """The change cannot be planned (inventory or network said no): rejected by the system."""
         if self._read(change_request_id).status is S.CANCELLED:
             return  # cancelled while the plan was failing: the person's decision stands
         self._update(
@@ -106,6 +122,12 @@ class ChangeExecutionService:
         self._update(
             change_request_id, lambda cr: cr.complete(at=self._clock.now()), unless=S.COMPLETED
         )
+
+    def record_in_inventory(self, change_request_id: UUID) -> None:
+        """Tell the source of truth about a completed change (idempotent)."""
+        change_request = self._read(change_request_id)
+        if self._inventory is not None and change_request.status is S.COMPLETED:
+            self._inventory.record(change_request)
 
     def rollback(self, change_request_id: UUID, *, reason: str) -> None:
         """Compensation (Saga): restore the network as it was before the apply."""

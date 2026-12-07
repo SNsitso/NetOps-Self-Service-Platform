@@ -60,6 +60,12 @@ APPLY_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempt
 VERIFY_RETRY = RetryPolicy(initial_interval=timedelta(seconds=10), maximum_attempts=3)
 ROLLBACK_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=5)
 NOTIFY_RETRY = RetryPolicy(initial_interval=timedelta(seconds=5), maximum_attempts=3)
+# NetBox may be down for maintenance: keep trying for about a day before giving up.
+INVENTORY_RETRY = RetryPolicy(
+    initial_interval=timedelta(seconds=5),
+    maximum_interval=timedelta(minutes=10),
+    maximum_attempts=150,
+)
 
 
 @workflow.defn(name=WORKFLOW_TYPE)
@@ -81,13 +87,12 @@ class NetworkChangeWorkflow:
                 retry_policy=PLAN_RETRY,
             )
         except ActivityError as failure:
-            # The network refuses the change (unknown resource, provider error after every
-            # retry): nothing was touched, the platform rejects it and tells the requester.
+            # The inventory or the network refuses the change (unknown address, resource
+            # already there, provider error after every retry): nothing was touched, the
+            # platform rejects it and tells the requester.
             await workflow.execute_activity_method(
                 ChangeActivities.refuse_change,
-                RefusalRequest(
-                    cr_id, f"The network refused to plan this change: {_cause(failure)}"
-                ),
+                RefusalRequest(cr_id, f"This change cannot be planned: {_cause(failure)}"),
                 start_to_close_timeout=DATABASE_STEP,
                 retry_policy=DATABASE_RETRY,
             )
@@ -134,7 +139,23 @@ class NetworkChangeWorkflow:
             start_to_close_timeout=DATABASE_STEP,
             retry_policy=DATABASE_RETRY,
         )
+        # Added in step 3.3: workflows started before it never recorded this activity.
+        if workflow.patched("record-in-inventory"):
+            await self._record_in_inventory(cr_id)
         return "completed"
+
+    async def _record_in_inventory(self, cr_id: str) -> None:
+        """The change is live: the source of truth must say so. Never undoes the change."""
+        try:
+            await workflow.execute_activity_method(
+                ChangeActivities.record_in_inventory,
+                cr_id,
+                start_to_close_timeout=DATABASE_STEP,
+                retry_policy=INVENTORY_RETRY,
+            )
+        except ActivityError as failure:
+            # The network is right and NetBox is behind: alert, a person reconciles them.
+            workflow.logger.error("NetBox is out of date for %s: %s", cr_id, _cause(failure))
 
     async def _compensate(self, cr_id: str, reason: str) -> str:
         self._stage = Stage.ROLLING_BACK

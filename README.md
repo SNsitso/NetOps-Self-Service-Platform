@@ -52,7 +52,9 @@ Supported change types:
 | DNS record | Route 53 | Cloud DNS |
 | Load balancer backend | ALB target group | Backend service |
 
-[NetBox](https://netbox.dev/) is used as the **source of truth** for IPAM and DNS data.
+[NetBox](https://netbox.dev/) is the **source of truth** for addresses and names: a change that
+contradicts it is refused before it is planned, and NetBox is updated once the change is live
+([ADR-0011](docs/adr/0011-netbox-source-of-truth.md)).
 
 ---
 
@@ -62,12 +64,14 @@ Supported change types:
 flowchart LR
     A[Request via API] --> B{Domain validation}
     B -- rejected --> R[Notify requester]
-    B -- valid --> C[terraform plan]
+    B -- valid --> N{NetBox check}
+    N -- refused --> R
+    N -- OK --> C[terraform plan]
     C --> D{Human approval}
     D -- rejected / expired --> R
     D -- approved --> E[terraform apply]
     E --> F{Post-change verification}
-    F -- OK --> G[Notify: done]
+    F -- OK --> U[Update NetBox] --> G[Notify: done]
     F -- KO --> H[Automatic rollback]
     H --> R
 ```
@@ -158,6 +162,24 @@ because that is how risky rules get cleaned up.
 
 Each bounded context owns its rules (`FirewallPolicy`, `DnsPolicy`, `LbPolicy`); thresholds are
 configuration values, not hard-coded constants.
+
+### Inventory rules (NetBox)
+
+When NetBox is configured, the workflow also checks a creation against it right before the plan
+([ADR-0011](docs/adr/0011-netbox-source-of-truth.md)). A broken rule rejects the change (actor
+`system`) with the reasons; NetBox being unreachable only delays the plan (retried).
+
+| Code | Rule |
+| --- | --- |
+| `INV-001` | The address of an A / AAAA record is inside a prefix recorded in NetBox |
+| `INV-002` | The name is not already the name of another address |
+| `INV-003` | The address does not already carry another name |
+| `INV-004` | A load balancer backend is a recorded address with status `active` |
+
+Once the change is live, NetBox is updated: the name is set on the address (or released on
+deletion) and backend changes are written in the address journal, each with the change
+request ID. CNAME records and firewall rules are not checked (no core NetBox model; firewall
+peers are often outside the company).
 
 ---
 
@@ -294,6 +316,7 @@ Architecture decisions are recorded as ADRs in [`docs/adr/`](docs/adr/):
 | [0008](docs/adr/0008-terraform-tested-without-a-cloud-emulator.md) | Terraform is tested with simulated providers; real applies only in a sandbox |
 | [0009](docs/adr/0009-foundation-and-change-terraform-modules.md) | Foundation modules owned by the platform, one small module per kind of change |
 | [0010](docs/adr/0010-terraform-runs-in-isolated-workspaces.md) | Each change runs in an isolated Terraform workspace with one state per managed resource |
+| [0011](docs/adr/0011-netbox-source-of-truth.md) | NetBox is the source of truth for addresses and names, checked before the plan and updated after completion |
 
 ---
 
@@ -324,7 +347,7 @@ Once the stack is running, the platform can be explored through several web UIs:
 | **Temporal UI** | Watch each change workflow live: steps, retries, signals, history | [`http://localhost:8233`](http://localhost:8233) |
 | **Grafana** | Dashboards: requests, success/failure rate, workflow duration | `http://localhost:3000` *(planned)* |
 | **ArgoCD** | GitOps view of what is deployed in the cluster | via `kubectl port-forward` *(planned)* |
-| **NetBox** | Source of truth for IP prefixes and DNS records | `http://localhost:8001` *(planned)* |
+| **NetBox** | Source of truth for IP prefixes, addresses and names; journal of what each change did | [`http://localhost:8081`](http://localhost:8081) (`make netbox-up`) |
 
 ### Self-service portal
 
@@ -440,9 +463,10 @@ gateway. Nothing is applied by the tests. Always finish a session with `make san
 
 | Target | Description | Cost |
 | --- | --- | --- |
-| **Local - docker-compose** | API, worker, PostgreSQL, Temporal, NetBox, LocalStack | Free |
+| **Local - docker-compose** | API, worker, PostgreSQL, Temporal; NetBox as a separate, optional project | Free |
 | **Local - kind + Helm + ArgoCD** | Same platform on a local Kubernetes cluster, deployed the GitOps way | Free |
-| **Cloud demo - AWS EKS** | Created and destroyed with Terraform (`make sandbox-up` / `make sandbox-down`) | Pay-per-use - always destroy after the demo |
+| **Online demo - VPS (k3s + ArgoCD)** | Permanent demo of the platform, HTTPS, fake network (visitors never touch a cloud account) | Fixed monthly price |
+| **Network - AWS sandbox** | The network the platform changes (`make sandbox-up` / `make sandbox-down`) | Pay-per-use - always destroy after a session |
 
 Cloud credentials are **only** read from environment variables; nothing sensitive is stored in the repository.
 
@@ -476,7 +500,9 @@ Cloud credentials are **only** read from environment variables; nothing sensitiv
 │   └── temporal/            # Schema / namespace jobs, dynamic config
 ├── .github/workflows/
 ├── alembic.ini              # Database migrations (URL comes from the environment)
+├── scripts/                 # bootstrap-backend.sh (Terraform state bucket), seed_netbox.py (demo data)
 ├── docker-compose.yml       # Local stack: PostgreSQL, Temporal, Temporal UI
+├── docker-compose.netbox.yml # Optional NetBox (source of truth), its PostgreSQL and Valkey
 └── Makefile                 # Command catalogue (`make help`)
 ```
 
@@ -533,6 +559,21 @@ Design choices:
 | `make logs` | Follow the logs |
 | `make reset` | **Delete all local data** and rebuild from scratch (asks for confirmation) |
 
+### NetBox (optional)
+
+NetBox runs as a separate Compose project, so the main stack never depends on it:
+
+```bash
+make netbox-up      # http://localhost:8081, first start: a few minutes of migrations
+make netbox-seed    # demo prefixes and hosts matching the sandbox VPC (10.20.0.0/16)
+```
+
+Set the `NETBOX_*` secrets in `.env` first (see `.env.example`); the admin API token is
+`nbt_<NETBOX_API_KEY>.<NETBOX_API_TOKEN>`. Then point the worker at it with `NETOPS_NETBOX_URL`
+and `NETOPS_NETBOX_TOKEN` and restart it. Without `NETOPS_NETBOX_URL`, nothing is checked or
+recorded. In a shared environment, give the platform its own NetBox user limited to viewing
+prefixes and addresses, changing addresses and adding journal entries.
+
 ### Run the API
 
 ```bash
@@ -567,10 +608,12 @@ while `NETOPS_API_DOCS` is `true` (the default); production can switch them off 
 make worker    # in a second terminal: polls the `network-changes` task queue
 ```
 
-The worker runs the `NetworkChangeWorkflow` and its activities: plan, wait for a decision,
-apply, verify, complete. Until the Terraform adapter is wired, a **fake network** stands in for
-the cloud: plans are printed in Terraform's format, so the whole flow can be followed in the
-Temporal UI ([`http://localhost:8233`](http://localhost:8233)). It reads `NETOPS_TEMPORAL_*`
+The worker runs the `NetworkChangeWorkflow` and its activities: check NetBox, plan, wait for a
+decision, apply, verify, complete, update NetBox. By default a **fake network** stands in for the
+cloud (`NETOPS_PROVISIONER=fake`): plans are printed in Terraform's format, so the whole flow can
+be followed in the Temporal UI ([`http://localhost:8233`](http://localhost:8233)).
+`NETOPS_PROVISIONER=terraform` runs Terraform for real (see [Infrastructure](#infrastructure-terraform)),
+and `NETOPS_NETBOX_URL` turns the NetBox checks on. It reads `NETOPS_TEMPORAL_*`
 variables (address, namespace, task queue), defaulting to the local stack; the API reads the
 same variables to start workflows, plus `NETOPS_TEMPORAL_APPROVAL_TIMEOUT_HOURS` (72 by
 default): a planned change that nobody approves in time expires.
@@ -616,6 +659,8 @@ Every `git commit` runs, on staged files:
 | Workflows | `tests/workflows/` | `NetworkChangeWorkflow` on Temporal's time-skipping test server: every path (approval, expiry, retries, rollback) with stand-in activities and with the real use cases; **replay** of recorded histories to catch non-deterministic changes; survival of a worker loss | milliseconds |
 | API to workflow | `tests/workflows/test_api_to_workflow.py` | An HTTP request goes through the real Temporal client adapter, a worker and the real activities, until the change is completed on the (fake) network | seconds |
 | Terraform | `infra/terraform/modules/*/tests/` | Each module builds what is asked and refuses malformed input, against a simulated AWS provider | seconds |
+| NetBox | `tests/unit/application/test_inventory_guard.py`, `tests/unit/infrastructure/test_netbox_inventory.py` | Every `INV-xxx` rule and what is written back; the adapter against a scripted NetBox API (filters, idempotent writes, v2 tokens, error sorting) | milliseconds |
+| NetBox, live | `tests/integration/test_netbox_inventory.py` | Opt-in (`NETOPS_NETBOX_TEST_URL`): the adapter against a real NetBox, in a documentation-only network it cleans up | seconds |
 | Terraform runner | `tests/unit/infrastructure/test_terraform_provisioner.py`, `tests/integration/test_terraform_workspace.py` | Plan, apply, verify and rollback against a scripted Terraform (fingerprints, idempotent retries, error sorting, no secret leaked to the subprocess); the generated workspace is validated by the real `terraform` binary | seconds |
 | Contract | `tests/contract/` | `openapi.yaml` is valid, consistent with the domain, and identical to what the API serves | milliseconds |
 | Integration | `tests/integration/` | Real PostgreSQL 17 started by [testcontainers](https://testcontainers.com/): migrations, SQL, optimistic locking, the unique index behind `CHG-001`, the full HTTP stack wired like production | seconds |
