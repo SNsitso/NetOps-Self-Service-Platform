@@ -13,7 +13,7 @@ from netops.domain.change_request.target import ChangeAction
 from netops.domain.errors import InvalidTransitionError, SegregationOfDutiesError
 from netops.domain.firewall.rule import Direction, FirewallRule
 from netops.domain.shared.network import Cidr, PortRange, Protocol
-from tests.fakes import ALICE, BOB, CAROL, NOBODY, T0, FixedClock, InMemoryUnitOfWork
+from tests.fakes import ALICE, BOB, CAROL, NOBODY, PLAN, T0, FixedClock, InMemoryUnitOfWork
 
 S = ChangeRequestStatus
 
@@ -55,7 +55,7 @@ def submit(service: ChangeRequestService, target: FirewallRule | None = None) ->
 def planned(service: ChangeRequestService, uow: InMemoryUnitOfWork) -> ChangeRequest:
     """Planning arrives with the Temporal workflow (phase 2); simulate it here."""
     cr = submit(service)
-    cr.mark_planned(at=T0)
+    cr.mark_planned(plan=PLAN, at=T0)
     uow.change_requests.save(cr)
     return cr
 

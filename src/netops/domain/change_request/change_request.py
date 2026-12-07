@@ -69,6 +69,7 @@ class ChangeRequest:
         history: Iterable[StatusChange],
         approver: str | None = None,
         violations: Iterable[Violation] = (),
+        plan: str | None = None,
     ) -> None:
         self.id = id
         self.requester = requester
@@ -81,6 +82,7 @@ class ChangeRequest:
         self._history = list(history)
         self._approver = approver
         self._violations = tuple(violations)
+        self._plan = plan
 
     # ------------------------------------------------------------------ creation
 
@@ -139,6 +141,11 @@ class ChangeRequest:
         return self._violations
 
     @property
+    def plan(self) -> str | None:
+        """What will change on the network (Terraform plan), shown to the approver."""
+        return self._plan
+
+    @property
     def history(self) -> tuple[StatusChange, ...]:
         return tuple(self._history)
 
@@ -155,8 +162,10 @@ class ChangeRequest:
         self._transition(_S.INVALID, actor=SYSTEM_ACTOR, at=at, reason=reason)
         self._violations = found
 
-    def mark_planned(self, *, at: datetime) -> None:
+    def mark_planned(self, *, plan: str, at: datetime) -> None:
+        plan = _require_text(plan, "plan")
         self._transition(_S.PLANNED, actor=SYSTEM_ACTOR, at=at)
+        self._plan = plan
 
     # ------------------------------------------------------------------ decision
 

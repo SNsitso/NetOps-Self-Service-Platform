@@ -12,7 +12,7 @@ from netops.application.identity import Role
 from netops.bootstrap import Database, build_api_key_service, build_change_request_service
 from netops.infrastructure.db.engine import make_engine
 from netops.infrastructure.db.unit_of_work import SqlUnitOfWork
-from tests.fakes import T0
+from tests.fakes import PLAN, T0
 
 URL = "/api/v1/change-requests"
 DNS: dict[str, Any] = {
@@ -53,7 +53,7 @@ def mark_planned(db: Database, change_request_id: str) -> None:
     with SqlUnitOfWork(db.sessions) as uow:
         cr = uow.change_requests.get(UUID(change_request_id))
         assert cr is not None
-        cr.mark_planned(at=T0)
+        cr.mark_planned(plan=PLAN, at=T0)
         uow.change_requests.save(cr)
         uow.commit()
 

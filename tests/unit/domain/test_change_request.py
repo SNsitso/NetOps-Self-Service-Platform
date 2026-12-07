@@ -16,6 +16,7 @@ from netops.domain.errors import (
 from netops.domain.firewall.rule import Direction, FirewallRule
 from netops.domain.shared.network import Cidr, PortRange, Protocol
 from netops.domain.shared.policy import Violation
+from tests.fakes import PLAN
 
 S = ChangeRequestStatus
 T0 = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
@@ -42,7 +43,7 @@ def submit(requester: str = "alice", at: datetime = T0) -> ChangeRequest:
 def planned(requester: str = "alice") -> ChangeRequest:
     cr = submit(requester)
     cr.validate(at=T0 + timedelta(seconds=1))
-    cr.mark_planned(at=T0 + timedelta(seconds=2))
+    cr.mark_planned(plan=PLAN, at=T0 + timedelta(seconds=2))
     return cr
 
 
@@ -118,6 +119,23 @@ class TestHappyPath:
         cr.approve("bob", at=T0 + timedelta(minutes=5), comment="  Checked with the SRE team ")
 
         assert cr.history[-1].reason == "Checked with the SRE team"
+
+
+class TestPlan:
+    def test_the_plan_is_kept_for_the_approver(self) -> None:
+        cr = submit()
+        assert cr.plan is None
+        cr.validate(at=T0)
+        cr.mark_planned(plan="  + aws_security_group_rule.this  ", at=T0)
+
+        assert cr.plan == "+ aws_security_group_rule.this"
+
+    def test_a_plan_cannot_be_empty(self) -> None:
+        cr = submit()
+        cr.validate(at=T0)
+        with pytest.raises(InvalidValueError, match="plan"):
+            cr.mark_planned(plan="  ", at=T0)
+        assert cr.status is S.VALIDATED
 
 
 class TestRulesOnApproval:

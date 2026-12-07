@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from netops.domain.change_request.status import ChangeRequestStatus
-from tests.fakes import T0, InMemoryUnitOfWork
+from tests.fakes import PLAN, T0, InMemoryUnitOfWork
 from tests.unit.api.conftest import FIREWALL, as_user
 
 Submit = Callable[..., Any]
@@ -19,7 +19,7 @@ def mark_planned(uow: InMemoryUnitOfWork, change_request_id: str) -> None:
     """Planning is done by the Temporal workflow (phase 2); simulate it."""
     cr = uow.change_requests.get(UUID(change_request_id))
     assert cr is not None
-    cr.mark_planned(at=T0)
+    cr.mark_planned(plan=PLAN, at=T0)
     uow.change_requests.save(cr)
 
 

@@ -2,7 +2,7 @@
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
-.PHONY: help up down ps logs reset migrate migration run test test-unit test-integration lint format check
+.PHONY: help up down ps logs reset migrate migration run worker test test-unit test-integration lint format check
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-17s\033[0m %s\n", $$1, $$2}'
@@ -35,6 +35,9 @@ migration: ## Generate a migration from model changes: make migration m="add x"
 
 run: migrate ## Run the API with auto-reload on http://localhost:8000
 	uv run uvicorn --factory netops.bootstrap:create_app --reload --host 127.0.0.1 --port 8000
+
+worker: migrate ## Run the Temporal worker (restart it after rotating credentials)
+	uv run python -m netops.worker
 
 ## --- Code quality ---
 test: ## Run every test with coverage (integration tests need Docker)

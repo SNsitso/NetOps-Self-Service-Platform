@@ -17,7 +17,7 @@ from netops.domain.firewall.rule import Direction, FirewallRule
 from netops.domain.load_balancer.backend import LbBackend
 from netops.domain.shared.network import Cidr, PortRange, Protocol
 from netops.infrastructure.db.unit_of_work import SqlUnitOfWork
-from tests.fakes import T0
+from tests.fakes import PLAN, T0
 
 S = ChangeRequestStatus
 RULE = FirewallRule(
@@ -81,7 +81,7 @@ def test_saving_appends_to_the_history(db: Database) -> None:
     with SqlUnitOfWork(db.sessions) as uow:
         loaded = uow.change_requests.get(cr.id)
         assert loaded is not None
-        loaded.mark_planned(at=T0)
+        loaded.mark_planned(plan=PLAN, at=T0)
         loaded.approve("bob", at=T0, comment="ok")
         uow.change_requests.save(loaded)
         uow.commit()
@@ -143,7 +143,7 @@ def test_find_active_ignores_finished_requests(db: Database) -> None:
 def test_concurrent_updates_are_refused_optimistic_locking(db: Database) -> None:
     """Two approvers load the same change and both approve: only the first one wins."""
     cr = new_request()
-    cr.mark_planned(at=T0)
+    cr.mark_planned(plan=PLAN, at=T0)
     store(db, cr)
 
     with SqlUnitOfWork(db.sessions) as first, SqlUnitOfWork(db.sessions) as second:

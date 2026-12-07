@@ -15,3 +15,7 @@ class PermissionDeniedError(ApplicationError):
 
 class ConflictError(ApplicationError):
     """The change conflicts with another one written at the same time."""
+
+
+class ProvisioningError(ApplicationError):
+    """The network (cloud API, Terraform) refused or failed to carry out the change."""
