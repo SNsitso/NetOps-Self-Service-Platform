@@ -101,3 +101,46 @@ def test_unknown_change_request(execution: ChangeExecutionService) -> None:
         execution.plan(uuid4())
     with pytest.raises(NotFoundError):
         execution.complete(uuid4())
+
+
+def test_an_undecided_change_expires_at_the_deadline(
+    execution: ChangeExecutionService, requests: ChangeRequestService, cr: ChangeRequest
+) -> None:
+    execution.plan(cr.id)
+
+    assert execution.expire_if_undecided(cr.id) is S.EXPIRED
+    assert requests.get(cr.id).history[-1].reason == "approval timed out"
+
+
+@pytest.mark.parametrize("decide", ["approve", "reject"])
+def test_a_decision_taken_before_the_deadline_stands(
+    execution: ChangeExecutionService,
+    requests: ChangeRequestService,
+    cr: ChangeRequest,
+    decide: str,
+) -> None:
+    execution.plan(cr.id)
+    if decide == "approve":
+        requests.approve(BOB, cr.id)
+    else:
+        requests.reject(BOB, cr.id, reason="Not now")
+
+    status = execution.expire_if_undecided(cr.id)
+
+    assert status is requests.get(cr.id).status
+    assert status in {S.APPROVED, S.REJECTED}
+
+
+def test_expiring_an_unknown_change_request(execution: ChangeExecutionService) -> None:
+    with pytest.raises(NotFoundError):
+        execution.expire_if_undecided(uuid4())
+
+
+def test_an_approval_after_the_deadline_is_refused(
+    execution: ChangeExecutionService, requests: ChangeRequestService, cr: ChangeRequest
+) -> None:
+    execution.plan(cr.id)
+    execution.expire_if_undecided(cr.id)
+
+    with pytest.raises(InvalidTransitionError):
+        requests.approve(BOB, cr.id)

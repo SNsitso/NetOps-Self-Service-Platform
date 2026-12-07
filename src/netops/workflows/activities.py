@@ -27,6 +27,10 @@ class ChangeActivities:
     def resolve_decision(self, change_request_id: str) -> str:
         return self._execution.decision(UUID(change_request_id)).value
 
+    @activity.defn(name="expire_if_undecided")
+    def expire_if_undecided(self, change_request_id: str) -> str:
+        return self._execution.expire_if_undecided(UUID(change_request_id)).value
+
     @activity.defn(name="apply_change")
     def apply_change(self, change_request_id: str) -> None:
         self._execution.apply(UUID(change_request_id))
@@ -43,6 +47,7 @@ class ChangeActivities:
         return [
             self.plan_change,
             self.resolve_decision,
+            self.expire_if_undecided,
             self.apply_change,
             self.verify_change,
             self.complete_change,
