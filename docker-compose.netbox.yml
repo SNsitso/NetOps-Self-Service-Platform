@@ -45,7 +45,7 @@ services:
       retries: 10
 
   netbox-valkey:
-    image: valkey/valkey:9.1-alpine
+    image: valkey/valkey:9.2-alpine
     restart: unless-stopped
     # Cache and job queue only: nothing to persist
     command: ["valkey-server", "--save", "", "--appendonly", "no"]
