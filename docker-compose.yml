@@ -87,7 +87,7 @@ services:
     restart: "no"
 
   temporal-ui:
-    image: temporalio/ui:2.59.0
+    image: temporalio/ui:2.60.1
     restart: unless-stopped
     depends_on:
       temporal:
