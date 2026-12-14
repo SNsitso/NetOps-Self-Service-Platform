@@ -56,7 +56,7 @@ services:
       retries: 10
 
   netbox:
-    image: netboxcommunity/netbox:v4.6.10
+    image: netboxcommunity/netbox:v4.7.7
     restart: unless-stopped
     depends_on:
       netbox-postgres:
