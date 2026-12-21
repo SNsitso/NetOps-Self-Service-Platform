@@ -46,7 +46,7 @@ services:
     restart: "no"
 
   temporal:
-    image: temporalio/server:1.32.2
+    image: temporalio/server:1.33.0
     restart: unless-stopped
     depends_on:
       temporal-schema:
