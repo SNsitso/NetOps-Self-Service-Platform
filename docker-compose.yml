@@ -32,7 +32,7 @@ services:
 
   # One-shot job: create or upgrade the Temporal schema, then exit 0
   temporal-schema:
-    image: temporalio/admin-tools:1.32.2
+    image: temporalio/admin-tools:1.33.0
     depends_on:
       postgres:
         condition: service_healthy
@@ -73,7 +73,7 @@ services:
 
   # One-shot job: register the namespace used by our workflows, then exit 0
   temporal-create-namespace:
-    image: temporalio/admin-tools:1.32.2
+    image: temporalio/admin-tools:1.33.0
     depends_on:
       temporal:
         condition: service_healthy
